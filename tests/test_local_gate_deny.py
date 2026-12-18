@@ -11,6 +11,7 @@ No clone happens in these tests: --deny-status answers from the list alone, and 
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 from pathlib import Path
 
@@ -63,3 +64,11 @@ def test_scrub_header_states_the_hashing_rule():
     head = SCRUB.read_text(encoding="utf-8").split("set -euo pipefail", 1)[0]
     assert "at least 20 characters" in head
     assert "stays on the one host" in head
+
+
+def test_gate_lines_never_name_the_machine(tmp_path):
+    # the GATE line is posted on a public PR as evidence: a house host name in it is a leak (2026-12-18)
+    r = gate("--require-deny", "a83bcb8", deny=str(tmp_path / "none.txt"))
+    host = socket.gethostname()
+    assert host and host not in r.stdout + r.stderr
+    assert "on a gate host" in r.stdout
