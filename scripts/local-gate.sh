@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# local-gate.sh SHA — the merge gate for this repository, run on one of the maintainer's own Linux hosts.
+#
+# GitHub Actions is off for the maintainer's repositories (2026-12-15), so the checks the retired
+# .github/workflows/ci.yml ran on every push run here instead, from a FRESH clone at the named commit
+# (never the working tree, which can hold untracked or ignored files the commit does not):
+#   scrub            scripts/scrub-check.sh             nothing identifying in the tree
+#   scrub-history    scripts/scrub-check.sh --history   nothing identifying in any commit, message, name, identity or tag
+#   legacy-baseline  legacy/ unchanged since the baseline-2026-09-28 tag
+#   tests            scripts/test.sh -rs                 pytest + ruff INSIDE the OS sandbox (scripts/bob-sandbox.sh)
+# The tests never run unsandboxed here: a test suite executes whatever it contains, and this host is not a
+# disposable runner. test.sh is the only path, exactly as on the workstation.
+#
+# Fails closed, before any check runs, when the host cannot run the checks as CI did:
+#   - pdftotext is missing while a PDF is in the history (CI installed poppler-utils for the scrub's PDF text scan);
+#   - node is missing (the static-page test runs app.js under node; CI required it, so the gate does too);
+#   - bubblewrap, `sudo -n systemd-run` or python3's venv module is missing (bob-sandbox.sh needs all three).
+# A skip of the node test also fails the gate (CI required that test; a skip would read as green).
+#
+# The sandbox binds Bob's npm package from $HOME. The gate never installs Bob: it runs test.sh with HOME set to a
+# directory of its own that holds an empty placeholder at that path (bound, never run; CI did the same).
+#
+# Prints one line per step, then `GATE ok at <sha> on <host> …` or `GATE FAIL at <sha> on <host> …`.
+# Exit 0 only when every step passed · 1 a step failed · 2 the host cannot run the gate · 64 usage.
+#
+# Not covered (ci.yml had them): the Python 3.10/3.12/3.14 matrix (this runs the host's python3; the GATE line
+# names its version), and the "sandbox isolation" job: run scripts/sandbox-probe.sh by hand on the workstation.
+set -u
+sha=${1:-}
+case $sha in
+  [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
+  *) echo "usage: local-gate.sh SHA   (7 to 40 lowercase hex: the commit to gate)" >&2; exit 64 ;;
+esac
+[ "${#sha}" -le 40 ] && [ -z "${sha//[0-9a-f]/}" ] || { echo "usage: local-gate.sh SHA (lowercase hex)" >&2; exit 64; }
+src=${LOCAL_GATE_REPO:-https://github.com/jphein/fax-console.git}
+host=$(hostname)
+missing=()
+command -v node >/dev/null || missing+=("node")
+command -v bwrap >/dev/null || missing+=("bwrap")
+sudo -n systemd-run --version >/dev/null 2>&1 || missing+=("sudo -n systemd-run")
+python3 -c 'import venv, ensurepip' 2>/dev/null || missing+=("python3 venv/ensurepip")
+base=${XDG_CACHE_HOME:-$HOME/.cache}/fax-console-gate
+mkdir -p "$base" && work=$(mktemp -d "$base/run.XXXXXX") || { echo "GATE FAIL at $sha on $host: no work dir under $base" >&2; exit 2; }
+trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
+repo=$work/repo
+git clone -q "$src" "$repo" || { echo "GATE FAIL at $sha on $host: clone of $src failed"; exit 2; }
+cd "$repo" || exit 2
+git -c advice.detachedHead=false checkout -q "$sha" 2>/dev/null || { echo "GATE FAIL at $sha on $host: no such commit in $src"; exit 2; }
+full=$(git rev-parse HEAD)
+pdfs=$(git log --format= --name-only HEAD -- '*.pdf' '*.PDF' | grep -c .)
+[ "$pdfs" -eq 0 ] || command -v pdftotext >/dev/null || missing+=("pdftotext ($pdfs PDF paths in history)")
+if [ "${#missing[@]}" -gt 0 ]; then
+  echo "GATE FAIL at $full on $host: this host cannot run the gate as CI did; missing: $(IFS=,; echo "${missing[*]}")"
+  exit 2
+fi
+pyv=$(python3 -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')
+rc=0
+step() {  # step NAME CMD... : one line, the step's last two lines of output
+  local name=$1 out r; shift
+  out=$("$@" 2>&1); r=$?
+  [ "$r" -eq 0 ] || rc=1
+  printf '%s rc=%s :: %s\n' "$name" "$r" "$(printf '%s\n' "$out" | tail -n 2 | tr '\n' ' ' | cut -c1-240)"
+  LAST_OUT=$out
+}
+step scrub bash scripts/scrub-check.sh
+step scrub-history bash scripts/scrub-check.sh --history
+step legacy-baseline git diff --exit-code baseline-2026-09-28 -- legacy/
+# The repo's own venv (test.sh runs .venv/bin/python inside the sandbox), with the dev tools CI installed.
+if ! { python3 -m venv .venv && .venv/bin/python -m pip install -q --disable-pip-version-check pytest "ruff==0.16.9"; } >"$work/venv.log" 2>&1; then
+  echo "venv rc=1 :: $(tail -n 2 "$work/venv.log" | tr '\n' ' ' | cut -c1-240)"
+  echo "GATE FAIL at $full on $host: the test venv could not be built"
+  exit 2
+fi
+gh=$work/home
+mkdir -p "$gh/.npm-global/lib/node_modules/bobshell/dist" && : > "$gh/.npm-global/lib/node_modules/bobshell/dist/bob.js"
+step tests env HOME="$gh" bash scripts/test.sh -rs
+if printf '%s\n' "$LAST_OUT" | grep -q 'SKIPPED.*node runs app.js'; then
+  echo "tests-node rc=1 :: the static-page test was skipped (node not visible inside the sandbox); CI required it"
+  rc=1
+fi
+if [ "$rc" -eq 0 ]; then
+  echo "GATE ok at $full on $host (python $pyv; pdftotext for $pdfs PDF paths): scrub, scrub-history, legacy-baseline, tests"
+else
+  echo "GATE FAIL at $full on $host (python $pyv)"
+fi
+exit "$rc"
