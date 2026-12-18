@@ -30,6 +30,15 @@
 #      hostnames, names), read from $FAX_CONSOLE_SCRUB_DENY or
 #      ~/.config/fax-console/scrub-deny.txt: one regex per line, matched ignoring case. It never
 #      enters the repo: a checker that lists the secrets it guards publishes them.
+#      WHERE IT LIVES (flow row 82803da2, 2026-12-18): on the one host that holds it, never on a
+#      gate host, and not as hashes either. A sha256 of a short or numeric value IS the value: with
+#      the length known, a 9-12 digit number is brute-forced from its hash in seconds. A value may go
+#      to another host hashed only when it has at least 20 characters of mixed classes (letters,
+#      digits, symbols) or about 128 bits of real entropy; anything shorter, numeric or dictionary-
+#      like stays on the one host. No entry of the list qualified when this was written (it holds
+#      short identifiers), so the whole list stays on the one host: scripts/local-gate.sh says in
+#      its GATE line whether the private rules ran, and where they did not, the scrub and --history
+#      are run again on the host that holds the list.
 # Anything that cannot be read as text (a binary, a PDF) is a finding until a person has
 # reviewed it and listed its blob id in REVIEWED_BINARIES.
 #
