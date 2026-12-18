@@ -51,11 +51,13 @@ case $sha in
 esac
 [ "${#sha}" -le 40 ] && [ -z "${sha//[0-9a-f]/}" ] || { echo "usage: local-gate.sh SHA (lowercase hex)" >&2; exit 64; }
 if [ "${#require[@]}" -gt 0 ] && [ "$deny_rules" -eq 0 ]; then
-  echo "GATE FAIL at $sha on $(hostname): --require-deny and this host has no private deny-list ($deny_status)"
+  echo "GATE FAIL at $sha on a gate host: --require-deny and this host has no private deny-list ($deny_status)"
   exit 2
 fi
 src=${LOCAL_GATE_REPO:-https://github.com/jphein/fax-console.git}
-host=$(hostname)
+# The GATE line is posted on a public PR as evidence, so it never names the machine (a house host name is
+# exactly what the scrub forbids; 2026-12-18). Which host ran it belongs in the poster's own log.
+host="a gate host"
 missing=()
 command -v node >/dev/null || missing+=("node")
 command -v bwrap >/dev/null || missing+=("bwrap")
