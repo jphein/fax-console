@@ -134,11 +134,13 @@ case $sha in
 esac
 [ "${#sha}" -le 40 ] && [ -z "${sha//[0-9a-f]/}" ] || { echo "usage: local-gate.sh SHA (lowercase hex)" >&2; exit 64; }
 if [ "${#require[@]}" -gt 0 ] && [ "$deny_rules" -eq 0 ]; then
-  echo "GATE FAIL at $sha on $(hostname): --require-deny and this host has no private deny-list ($deny_status)"
+  echo "GATE FAIL at $sha on a gate host: --require-deny and this host has no private deny-list ($deny_status)"
   exit 2
 fi
 src=${LOCAL_GATE_REPO:-https://github.com/jphein/fax-console.git}
-host=$(hostname)
+# The GATE line is posted on a public PR as evidence, so it never names the machine (a house host name is
+# exactly what the scrub forbids; 2026-12-18). Which host ran it belongs in the poster's own log.
+host="a gate host"
 # A gate inside a git work tree may be the candidate's own copy, which the candidate can rewrite: its launcher
 # check would then guard nothing, its own invocation least of all (xreview r5). A full run comes only from a trusted
 # copy outside any work tree, taken from the default branch (README); the GATE line names that copy by hash.
