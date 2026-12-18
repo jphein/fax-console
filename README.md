@@ -38,7 +38,7 @@ console can be tested and demonstrated without touching a phone line.
 | Path | What |
 |---|---|
 | [`legacy/`](legacy/) | The **pre-hackathon baseline**, frozen: the fax CLI and the console excerpt, scrubbed and otherwise unchanged. See [BASELINE.md](BASELINE.md) for sources, dates and exactly what scrubbing changed. |
-| [`scripts/scrub-check.sh`](scripts/scrub-check.sh) | The gate that keeps personal and house-network data out of commits, commit messages, CI and AI prompts. |
+| [`scripts/scrub-check.sh`](scripts/scrub-check.sh) | The gate that keeps personal and house-network data out of commits, commit messages, the merge gate and AI prompts. |
 | [`faxcli/`](faxcli/) | The CLI as a typed, tested package: pure parsing split from I/O, a typed send API (`faxcli/api.py`), and the inbound-fax design as generated config (`faxcli/inbound.py`). |
 | [`faxconsole/`](faxconsole/) | The Fax panel extracted into a small service: a typed API, the page, and a replay mode on recorded fixtures. |
 | [`docs/`](docs/) | The modernization analysis, the record of how Bob was used, every deliberate change from the legacy behaviour ([`docs/changes.md`](docs/changes.md)), the [deck](docs/deck/) and the [demo video plan](docs/video/). |
@@ -69,7 +69,7 @@ how that copy is built, checked and published, and how to self-host the replay s
 
 The runtime is the Python 3.10+ standard library. The tests need pytest, and lint uses ruff. One
 test, `tests/test_static_page_render.py`, runs the page's `app.js` under Node.js: without `node` it
-is skipped locally, and CI requires it.
+is skipped locally, and the merge gate (`scripts/local-gate.sh`) requires it.
 
 ```bash
 python3 -m pip install pytest ruff
@@ -77,8 +77,10 @@ python3 -m pytest -q    # fixtures and mocked I/O only: no network, no PBX
 ruff check .
 ```
 
-On every push, CI runs ruff and the tests on Python 3.10, 3.12 and 3.14, the scrub gate's generic
-rules, and a check that `legacy/` has not changed since the baseline. A private list of the real
+Before a merge, `scripts/local-gate.sh SHA` runs on one of the maintainer's own hosts, from a fresh clone of
+that commit: ruff and the tests inside the OS sandbox, the scrub gate's generic rules over the tree and the
+whole history, and a check that `legacy/` has not changed since the baseline. (GitHub Actions is off for
+this repository since 2026-12-15; the gate runs the checks the old CI workflow ran, on the host's Python.) A private list of the real
 values gates every commit locally and never leaves the owner's machine.
 
 ### The one live send
@@ -122,9 +124,9 @@ Bob writes the modernization one step at a time: first the analysis
 - **No real fax is ever sent from this repo's demo.** Sends go to the Faxbeep public tester,
   or run with `--dry-run`. The replay demo runs on recorded fixtures, never against a PBX.
 - **Nothing identifying is published.** Run `scripts/install-hooks.sh` once per clone. After
-  that, every commit and commit message passes through `scripts/scrub-check.sh`, and CI runs
-  it again.
-- **`legacy/` never changes.** CI fails if it drifts from the `baseline-2026-09-28` tag.
+  that, every commit and commit message passes through `scripts/scrub-check.sh`, and the merge
+  gate (`scripts/local-gate.sh`) runs it again over the tree and the whole history.
+- **`legacy/` never changes.** The merge gate fails if it drifts from the `baseline-2026-09-28` tag.
 - **Bob works inside an OS sandbox** ([`scripts/bob-sandbox.sh`](scripts/bob-sandbox.sh)). It
   sees only this repository, has no route to the LAN, and gets a fresh home directory for every
   run. [`scripts/sandbox-probe.sh`](scripts/sandbox-probe.sh) checks the containment: 58 probes as
@@ -167,7 +169,6 @@ Material open-source components and third-party services (rules §6.6, §9.3):
 | Ghostscript | PDF to fax TIFF, called by the CLI | AGPL-3.0 | no |
 | GitHub Pages | hosts the static replay demo | service | no |
 | Node.js | runs the page's `app.js` in the static-page test | MIT | no (dev tool) |
-| GitHub Actions | CI | service | no |
 | Faxbeep | public test inbox for `fax test` | service | no |
 | Azure AI Speech | the narration voice in the demo video | service | no |
 

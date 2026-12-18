@@ -47,7 +47,7 @@ Bob runs inside `scripts/bob-sandbox.sh`, an OS sandbox, and that is the securit
 The hooks in `.bob/` are an audit and early-warning layer inside it. **Bob's skills
 directories stay empty:** Bob lists every skill it can find in its prompt, so none from outside
 this project may be visible to it. Code you write here (tests, `conftest.py`) runs in the
-sandbox or in CI.
+sandbox, and nowhere else.
 
 ## Conventions
 - Python ≥ 3.10, stdlib only at runtime (the PBX host has no pip). Dev tools: pytest, ruff.
@@ -57,8 +57,8 @@ sandbox or in CI.
 - Tests live in `tests/`, fixtures in `tests/fixtures/`, one fixture per recorded command
   output. Inside the sandbox (as Bob): `.venv/bin/python -m pytest -q` and `.venv/bin/ruff check .`.
   **On the workstation, only `scripts/test.sh`**, which runs both inside the sandbox. A test
-  suite executes whatever it contains, so agent-written tests never run unsandboxed there. CI runs
-  them on GitHub's disposable runners, which have no secrets and no route to the house network.
+  suite executes whatever it contains, so agent-written tests never run unsandboxed there. The merge gate
+  (`scripts/local-gate.sh`) runs them the same way, through `scripts/test.sh`, on the maintainer's hosts.
 - **Host-side Python in this repo always runs with `-I`**, ad-hoc agent commands included. Without it, the
   working directory or the script's own directory is on `sys.path`, so a module left in the tree (a planted
   `importlib.py`, say) would run on the host.

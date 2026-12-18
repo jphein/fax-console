@@ -4,8 +4,8 @@
 # Code in tests/ and faxcli/ is written with an AI agent, and a test suite executes whatever
 # it contains (a conftest.py runs at collection). So on the workstation that code only ever
 # runs inside scripts/bob-sandbox.sh: repo-only filesystem, no route to the LAN or loopback.
-# CI runs the same suite on GitHub's disposable runners, which hold no secrets
-# (permissions: contents: read) and have no route to the house network.
+# The merge gate (scripts/local-gate.sh) runs the same suite through this script, in the sandbox, on the
+# maintainer's hosts: GitHub Actions is off since 2026-12-15, and those hosts are not disposable runners.
 #
 # Never run `python -m pytest` directly on the workstation.
 set -euo pipefail
