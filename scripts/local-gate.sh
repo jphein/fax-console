@@ -35,14 +35,40 @@
 # Not covered (ci.yml had them): the Python 3.10/3.12/3.14 matrix (this runs the host's python3; the GATE line
 # names its version), and the "sandbox isolation" job: run scripts/sandbox-probe.sh by hand on the workstation.
 set -u
-reviewed=0
-if [ "${1:-}" = --launchers-reviewed ]; then reviewed=1; shift; fi
+# THE PRIVATE RULES (flow row 82803da2): the private deny-list holds short identifiers, so it lives on
+# one host only and never reaches a gate host (the rule is in the scrub-check.sh header). Where the list
+# is absent the scrub steps run the generic rules only, and the GATE line says so: the private rules are
+# then a separate run of scripts/scrub-check.sh and --history on the host that holds the list.
+#   local-gate.sh --deny-status        one line: whether the private rules run on this host (a count only)
+#   local-gate.sh --require-deny SHA   refuse (exit 2) before anything else when this host has no list
+deny_path=${FAX_CONSOLE_SCRUB_DENY:-$HOME/.config/fax-console/scrub-deny.txt}
+deny_rules=0
+[ -f "$deny_path" ] && deny_rules=$(grep -c -v -E '^[[:space:]]*(#|$)' "$deny_path" 2>/dev/null)
+[[ "$deny_rules" =~ ^[0-9]+$ ]] || deny_rules=0
+if [ "$deny_rules" -gt 0 ]; then
+  deny_status="private rules: $deny_rules run on this host"
+else
+  deny_status="private rules: NOT run on this host (no deny-list): run the scrub on the host that holds it"
+fi
+if [ "${1:-}" = --deny-status ]; then echo "$deny_status"; exit 0; fi
+require=(); reviewed=0
+while :; do
+  case "${1:-}" in
+    --require-deny) require=(--require-deny); shift ;;
+    --launchers-reviewed) reviewed=1; shift ;;
+    *) break ;;
+  esac
+done
 sha=${1:-}
 case $sha in
   [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
-  *) echo "usage: local-gate.sh [--launchers-reviewed] SHA   (7 to 40 lowercase hex: the commit to gate)" >&2; exit 64 ;;
+  *) echo "usage: local-gate.sh [--require-deny] [--launchers-reviewed] SHA   (7 to 40 lowercase hex: the commit to gate) | local-gate.sh --deny-status" >&2; exit 64 ;;
 esac
 [ "${#sha}" -le 40 ] && [ -z "${sha//[0-9a-f]/}" ] || { echo "usage: local-gate.sh SHA (lowercase hex)" >&2; exit 64; }
+if [ "${#require[@]}" -gt 0 ] && [ "$deny_rules" -eq 0 ]; then
+  echo "GATE FAIL at $sha on $(hostname): --require-deny and this host has no private deny-list ($deny_status)"
+  exit 2
+fi
 src=${LOCAL_GATE_REPO:-https://github.com/jphein/fax-console.git}
 host=$(hostname)
 missing=()
@@ -83,8 +109,8 @@ step() {  # step NAME CMD... : one line, the step's last two lines of output
   printf '%s rc=%s :: %s\n' "$name" "$r" "$(printf '%s\n' "$out" | tail -n 2 | tr '\n' ' ' | cut -c1-240)"
   LAST_OUT=$out
 }
-step scrub bash scripts/scrub-check.sh
-step scrub-history bash scripts/scrub-check.sh --history
+step scrub bash scripts/scrub-check.sh "${require[@]}"
+step scrub-history bash scripts/scrub-check.sh --history "${require[@]}"
 step legacy-baseline git diff --exit-code baseline-2026-09-28 -- legacy/
 # The repo's own venv (test.sh runs .venv/bin/python inside the sandbox), with the dev tools CI installed.
 if ! { python3 -I -m venv .venv && .venv/bin/python -I -m pip install -q --disable-pip-version-check pytest "ruff==0.16.9"; } >"$work/venv.log" 2>&1; then
@@ -104,8 +130,8 @@ if printf '%s\n' "$LAST_OUT" | grep -q 'SKIPPED.*needs tmux'; then
   rc=1
 fi
 if [ "$rc" -eq 0 ]; then
-  echo "GATE ok at $full on $host (python $pyv; pdftotext for $pdfs PDF paths): scrub, scrub-history, legacy-baseline, tests$lnote"
+  echo "GATE ok at $full on $host (python $pyv; pdftotext for $pdfs PDF paths): scrub, scrub-history, legacy-baseline, tests; $deny_status$lnote"
 else
-  echo "GATE FAIL at $full on $host (python $pyv)$lnote"
+  echo "GATE FAIL at $full on $host (python $pyv; $deny_status)$lnote"
 fi
 exit "$rc"
