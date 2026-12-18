@@ -19,7 +19,7 @@ TOOLING_TESTS = {os.path.join(TESTS_DIR, f) for f in ("test_sandbox_guard.py", "
                                                        "test_planted_bytecode.py",      # runs a fresh python
                                                        "test_export_static_script.py",   # runs the script
                                                        "test_publish_pages_script.py",   # and this one
-                                                       "test_local_gate_deny.py")}       # the gate's deny-list modes
+                                                       "test_local_gate_deny.py")}       # deny-list modes
 
 
 _IP_FAMILIES = (socket.AF_INET, socket.AF_INET6)

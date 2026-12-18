@@ -28,7 +28,8 @@ def gate(*args: str, deny: str) -> subprocess.CompletedProcess:
 def test_status_absent_list(tmp_path):
     r = gate("--deny-status", deny=str(tmp_path / "none.txt"))
     assert r.returncode == 0
-    assert r.stdout.strip() == "private rules: NOT run on this host (no deny-list): run the scrub on the host that holds it"
+    assert r.stdout.strip() == ("private rules: NOT run on this host (no deny-list): "
+                                "run the scrub on the host that holds it")
 
 
 def test_status_list_with_only_comments_counts_as_absent(tmp_path):
