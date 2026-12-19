@@ -31,12 +31,14 @@
 #      ~/.config/fax-console/scrub-deny.txt: one regex per line, matched ignoring case. It never
 #      enters the repo: a checker that lists the secrets it guards publishes them.
 #      WHERE IT LIVES (flow row 82803da2, 2026-12-18): on the one host that holds it, never on a
-#      gate host, and not as hashes either. A sha256 of a short or numeric value IS the value: with
-#      the length known, a 9-12 digit number is brute-forced from its hash in seconds. A value may go
-#      to another host hashed only when it has at least 20 characters of mixed classes (letters,
-#      digits, symbols) or about 128 bits of real entropy; anything shorter, numeric or dictionary-
-#      like stays on the one host. No entry of the list qualified when this was written (it holds
-#      short identifiers), so the whole list stays on the one host: scripts/local-gate.sh says in
+#      gate host, and not as hashes either. A sha256 of a guessable value IS the value: with the
+#      length known, a 9-12 digit number is brute-forced from its hash in seconds, and so is any
+#      value with structure (an account id, a prefix plus a counter, a name, an address, a word).
+#      A value may go to another host hashed ONLY when it was generated at random with at least
+#      128 bits of entropy (a random token, say). Length and character classes never qualify a
+#      value: "Company-Account-00001" is long, mixed and cheap to guess. Structured identifiers and
+#      dictionary-derived values stay on the one host whatever their length. No entry of the list
+#      qualified when this was written (it holds identifiers), so the whole list stays on the one host: scripts/local-gate.sh says in
 #      its GATE line whether the private rules ran, and where they did not, the scrub and --history
 #      are run again on the host that holds the list.
 # Anything that cannot be read as text (a binary, a PDF) is a finding until a person has

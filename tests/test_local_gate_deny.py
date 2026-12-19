@@ -63,8 +63,29 @@ def test_usage_still_refuses_a_bad_sha(tmp_path):
 
 def test_scrub_header_states_the_hashing_rule():
     head = SCRUB.read_text(encoding="utf-8").split("set -euo pipefail", 1)[0]
-    assert "at least 20 characters" in head
+    assert "at least 20 characters" not in head  # length and classes are not entropy (review round 1)
+    assert "generated at random with at least" in head and "128 bits of entropy" in head
+    assert "Length and character classes never qualify" in head
+    assert "Structured identifiers" in head
     assert "stays on the one host" in head
+
+
+def test_relative_deny_override_is_refused(tmp_path, monkeypatch):
+    # counted here but looked for in the clone: a relative override would report rules that never ran
+    (tmp_path / "deny.txt").write_text("zzqq-needle\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    for args in (("--deny-status",), ("--require-deny", "a83bcb8"), ("a83bcb8",)):
+        r = gate(*args, deny="deny.txt")
+        assert r.returncode == 64, (args, r.stdout, r.stderr)
+        assert "must be an absolute path" in r.stderr
+        assert "private rules: 1" not in r.stdout
+        assert "zzqq" not in r.stdout + r.stderr
+
+
+def test_absolute_deny_override_is_exported_to_the_scrub_steps():
+    src = GATE.read_text(encoding="utf-8")
+    assert "export FAX_CONSOLE_SCRUB_DENY=$deny_path" in src
+    assert src.index("export FAX_CONSOLE_SCRUB_DENY") < src.index('cd "$repo"')
 
 
 def test_gate_lines_never_name_the_machine(tmp_path):
