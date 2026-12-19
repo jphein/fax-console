@@ -41,7 +41,15 @@ set -u
 # then a separate run of scripts/scrub-check.sh and --history on the host that holds the list.
 #   local-gate.sh --deny-status        one line: whether the private rules run on this host (a count only)
 #   local-gate.sh --require-deny SHA   refuse (exit 2) before anything else when this host has no list
+# The preflight below and the two scrub steps (which run inside the clone) must read the SAME file, so an
+# override must be absolute: a relative one would be counted here, in the caller's directory, and then looked
+# for in the clone. The path is exported, so scrub-check.sh reads exactly the file counted here.
 deny_path=${FAX_CONSOLE_SCRUB_DENY:-$HOME/.config/fax-console/scrub-deny.txt}
+case $deny_path in
+  /*) ;;
+  *) echo "usage: FAX_CONSOLE_SCRUB_DENY must be an absolute path (the scrub steps run in the clone, not here)" >&2; exit 64 ;;
+esac
+export FAX_CONSOLE_SCRUB_DENY=$deny_path
 deny_rules=0
 [ -f "$deny_path" ] && deny_rules=$(grep -c -v -E '^[[:space:]]*(#|$)' "$deny_path" 2>/dev/null)
 [[ "$deny_rules" =~ ^[0-9]+$ ]] || deny_rules=0
