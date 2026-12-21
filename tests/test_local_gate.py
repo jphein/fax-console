@@ -120,3 +120,93 @@ def test_a_tracked_venv_symlink_is_refused(tmp_path):
     repo, sha = venv_repo(tmp_path, tmp_path / "m", link=True)
     r = run_gate(sha, repo=repo, tmp_path=tmp_path)
     assert r.returncode == 2 and "carries a .venv" in r.stdout, r.stdout + r.stderr
+
+
+def launcher_repo(tmp_path: Path, path: str, marker: Path) -> tuple[Path, str]:
+    """A bare repo whose candidate commit changes PATH (a script that writes MARKER when run)."""
+    work = tmp_path / "lwork"
+    (work / "scripts").mkdir(parents=True)
+    git(work, "init", "-q", "-b", "main")
+    (work / path).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    git(work, "add", path)
+    git(work, "commit", "-q", "-m", "main")
+    git(work, "checkout", "-q", "-b", "candidate")
+    (work / path).write_text(f"#!/bin/sh\ntouch '{marker}'\n", encoding="utf-8")
+    git(work, "commit", "-q", "-am", f"candidate changes {path}")
+    sha = git(work, "rev-parse", "HEAD")
+    git(work, "checkout", "-q", "main")
+    bare = tmp_path / "ltoy.git"
+    git(tmp_path, "clone", "-q", "--bare", str(work), str(bare))
+    return bare, sha
+
+
+def test_the_isolation_probe_script_is_a_launcher(tmp_path):
+    """xreview r3: the gate now runs scripts/sandbox-probe.sh on the host, outside the sandbox, so a
+    candidate that changes it is refused like any other launcher until a person reviewed the diff."""
+    marker = tmp_path / "probe-ran"
+    repo, sha = launcher_repo(tmp_path, "scripts/sandbox-probe.sh", marker)
+    r = run_gate(sha, repo=repo, tmp_path=tmp_path)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "changes launchers" in r.stdout and "scripts/sandbox-probe.sh" in r.stdout
+    assert not marker.exists()
+
+
+BOB_SKIP = "skip   must work  the bob CLI starts (CI: the proprietary Bob CLI is never installed there)"
+
+
+def probe_output(ok: int, wrong: int = 0, skips: tuple[str, ...] = (BOB_SKIP,), summary: bool = True) -> str:
+    lines = [f"ok     must fail  probe {i}" for i in range(ok)]
+    lines += [f"WRONG  must fail  probe w{i}" for i in range(wrong)]
+    lines += list(skips)
+    if summary:
+        lines.append(f"sandbox-probe: {ok} as expected, {wrong} wrong")
+    return "\n".join(lines) + "\n"
+
+
+def verdict(tmp_path: Path, text: str) -> subprocess.CompletedProcess:
+    f = tmp_path / "probe.out"
+    f.write_text(text, encoding="utf-8")
+    return subprocess.run(["bash", str(GATE), "--probe-verdict", str(f)], capture_output=True, text=True,
+                          check=False, timeout=30)
+
+
+def expected_ok() -> int:
+    m = re.search(r"^PROBE_EXPECT_OK=(\d+)", GATE.read_text(encoding="utf-8"), re.M)
+    assert m, "the gate pins no probe count"
+    return int(m.group(1))
+
+
+def test_probe_verdict_passes_the_full_count_with_only_the_bob_skip(tmp_path):
+    r = verdict(tmp_path, probe_output(expected_ok()))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.startswith("isolation rc=0")
+
+
+def test_probe_verdict_fails_on_a_wrong_probe(tmp_path):
+    r = verdict(tmp_path, probe_output(expected_ok() - 1, wrong=1))
+    assert r.returncode == 1 and "WRONG 1" in r.stdout, r.stdout + r.stderr
+
+
+def test_probe_verdict_fails_when_a_probe_silently_stops_running(tmp_path):
+    r = verdict(tmp_path, probe_output(expected_ok() - 1))
+    assert r.returncode == 1, r.stdout + r.stderr
+
+
+def test_probe_verdict_fails_without_the_final_summary_line(tmp_path):
+    r = verdict(tmp_path, probe_output(expected_ok(), summary=False))
+    assert r.returncode == 1 and "summary" in r.stdout, r.stdout + r.stderr
+
+
+def test_probe_verdict_fails_on_any_skip_but_the_bob_cli(tmp_path):
+    extra = "skip   must fail  write into scratch/ (not present here)"
+    r = verdict(tmp_path, probe_output(expected_ok(), skips=(BOB_SKIP, extra)))
+    assert r.returncode == 1 and "skip" in r.stdout, r.stdout + r.stderr
+    r = verdict(tmp_path, probe_output(expected_ok(), skips=()))
+    assert r.returncode == 1, r.stdout + r.stderr
+
+
+def test_probe_verdict_fails_on_an_empty_or_missing_output(tmp_path):
+    assert verdict(tmp_path, "").returncode == 1
+    r = subprocess.run(["bash", str(GATE), "--probe-verdict", str(tmp_path / "nope")], capture_output=True,
+                       text=True, check=False, timeout=30)
+    assert r.returncode == 1
