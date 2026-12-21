@@ -42,8 +42,8 @@ def toy_repo(tmp_path: Path, marker: Path) -> tuple[Path, str]:
 
 
 def venv_repo(tmp_path: Path, marker: Path, link: bool = False) -> tuple[Path, str]:
-    """A bare repo whose candidate commit tracks .venv (an executable .venv/bin/python that writes MARKER, or a
-    .venv symlink), with no launcher changed."""
+    """A bare repo whose candidate commit tracks .venv (an executable .venv/bin/python that writes
+    MARKER, or a .venv symlink), with no launcher changed."""
     work = tmp_path / "vwork"
     (work / "scripts").mkdir(parents=True)
     git(work, "init", "-q", "-b", "main")
@@ -105,8 +105,9 @@ def test_tmux_is_required_and_its_skip_fails_the_gate():
 
 
 def test_a_tracked_venv_is_refused_before_anything_runs(tmp_path):
-    """xreview r2 on the deny gate: `python3 -m venv .venv` keeps a candidate's executable .venv/bin/python, which the
-    gate then ran on the host. A commit that carries .venv is refused before any step."""
+    """xreview r2 on the deny gate: `python3 -m venv .venv` keeps a candidate's executable
+    .venv/bin/python, which the gate then ran on the host. A commit that carries .venv is refused
+    before any step."""
     marker = tmp_path / "venv-python-ran"
     repo, sha = venv_repo(tmp_path, marker)
     r = run_gate(sha, repo=repo, tmp_path=tmp_path)
