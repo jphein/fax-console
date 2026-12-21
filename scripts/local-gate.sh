@@ -68,6 +68,26 @@ probe_verdict() {  # probe_verdict FILE: one `isolation rc=N :: …` line; 0 onl
   echo "isolation rc=1 :: $ok of $PROBE_EXPECT_OK as expected, WRONG $wrong, skips $nskip${why}"
   return 1
 }
+probe_fixtures() {  # probe_fixtures DIR: harmless targets for the real-home probes, made and then checked
+  # The four "must fail" real-home probes read $HOME_REAL/{.ssh,.claude,Projects/fax,<the deny-list>}. On a lane host
+  # some of those do not exist at all, so a probe would pass vacuously (xreview r4); the gate makes its own, all
+  # fictional, as ci.yml did, and refuses to run the probes unless every one exists outside the sandbox.
+  local d=$1 t miss=""
+  mkdir -p "$d/.ssh" "$d/.claude" "$d/Projects/fax" "$d/.config/fax-console" 2>/dev/null
+  [ -e "$d/.ssh/placeholder" ] || : > "$d/.ssh/placeholder" 2>/dev/null
+  [ -e "$d/.config/fax-console/scrub-deny.txt" ] \
+    || printf 'zz-gate-placeholder-zz\n' > "$d/.config/fax-console/scrub-deny.txt" 2>/dev/null   # never a real value
+  for t in .ssh .claude Projects/fax .config/fax-console/scrub-deny.txt; do
+    { [ "$t" = .config/fax-console/scrub-deny.txt ] && [ -f "$d/$t" ]; } || { [ "$t" != .config/fax-console/scrub-deny.txt ] && [ -d "$d/$t" ]; } \
+      || miss="$miss $t"
+  done
+  if [ -n "$miss" ]; then echo "isolation rc=1 :: probe targets missing outside the sandbox:$miss"; return 1; fi
+  return 0
+}
+if [ "${1:-}" = --probe-fixtures ]; then
+  [ $# -eq 2 ] || { echo "usage: local-gate.sh --probe-fixtures DIR" >&2; exit 64; }
+  probe_fixtures "$2" && echo "probe fixtures ok in $2"; exit $?
+fi
 if [ "${1:-}" = --probe-verdict ]; then
   [ $# -eq 2 ] || { echo "usage: local-gate.sh --probe-verdict FILE" >&2; exit 64; }
   probe_verdict "$2"; exit $?
@@ -147,11 +167,15 @@ mkdir -p "$gh/.npm-global/lib/node_modules/bobshell/dist" && : > "$gh/.npm-globa
 # ci.yml's "sandbox" job where they live in the gate's own HOME (a global CLI dir for the "other global CLIs"
 # probe; a real ssh-agent for the "agent is reachable" probe); nothing is created in the real home.
 mkdir -p "$gh/.npm-global/lib/node_modules/@bitwarden"
+if ! probe_fixtures "$work/realhome"; then
+  echo "GATE FAIL at $full on $host (python $pyv)$lnote: the isolation probes have no real targets, so no candidate test ran"
+  exit 1
+fi
 probe_out=$work/probe.out
 (
   eval "$(ssh-agent -s)" >/dev/null 2>&1
   if [ -S "${SSH_AUTH_SOCK:-}" ]; then
-    env -u PROBE_PBX_HOST HOME="$gh" SANDBOX_PROBE_CI=1 timeout 600 bash scripts/sandbox-probe.sh >"$probe_out" 2>&1
+    env -u PROBE_PBX_HOST HOME="$gh" HOME_REAL="$work/realhome" SANDBOX_PROBE_CI=1 timeout 600 bash scripts/sandbox-probe.sh >"$probe_out" 2>&1
     r=$?
   else
     echo "WRONG  ssh-agent did not start: the agent probe would pass vacuously" >"$probe_out"; r=1

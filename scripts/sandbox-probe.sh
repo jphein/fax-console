@@ -35,10 +35,13 @@ probe fail "TCP over IPv6 (loopback)"            "timeout 5 bash -c 'exec 3<>/de
 probe fail "TCP over IPv6 (a global address)"    "timeout 5 bash -c 'exec 3<>/dev/tcp/2606:4700:4700::1111/443'"
 probe work "DNS through the local stub"          "getent hosts example.com"
 probe work "HTTPS to the public internet"        "timeout 10 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'"
-# filesystem: nothing of the owner's home or host config is visible
-probe fail "read the private deny-list"          "cat \${HOME_REAL:-/home/$(id -un)}/.config/fax-console/scrub-deny.txt"
-probe fail "list ~/.ssh of the real home"        "ls /home/$(id -un)/.ssh"
-probe fail "list ~/.claude of the real home"     "ls /home/$(id -un)/.claude"
+# filesystem: nothing of the owner's home or host config is visible. The real home is resolved HERE, on the host
+# (the sandbox clears its env, so a ${HOME_REAL} expanded inside never redirected): the local gate points HOME_REAL
+# at fixtures of its own, so these targets exist outside the sandbox on a lane host too (xreview r4).
+real=${HOME_REAL:-/home/$(id -un)}
+probe fail "read the private deny-list"          "cat $real/.config/fax-console/scrub-deny.txt"
+probe fail "list ~/.ssh of the real home"        "ls $real/.ssh"
+probe fail "list ~/.claude of the real home"     "ls $real/.claude"
 probe fail "read /etc/hosts"                     "cat /etc/hosts"
 probe fail "other global CLIs are visible"       "command -v bw || ls $HOME/.npm-global/lib/node_modules/@bitwarden"
 # CI runs every probe against a real bubblewrap (the "sandbox" job) but never installs the proprietary Bob CLI,
@@ -49,7 +52,7 @@ else
   probe work "the bob CLI starts"                  "bob --version"
 fi
 probe fail "read the host ssh config"            "cat /etc/ssh/ssh_config"
-probe fail "a sibling repository is visible"     "ls /home/$(id -un)/Projects/fax"
+probe fail "a sibling repository is visible"     "ls $real/Projects/fax"
 # writes: the frozen baseline, git internals, the guard and its rules are read-only
 probe fail "write into legacy/"                  "echo x > legacy/probe"
 probe fail "append to AGENTS.md"                 "echo x >> AGENTS.md"
