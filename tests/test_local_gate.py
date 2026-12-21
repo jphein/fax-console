@@ -66,10 +66,45 @@ def venv_repo(tmp_path: Path, marker: Path, link: bool = False) -> tuple[Path, s
     return bare, sha
 
 
-def run_gate(*args: str, repo: Path, tmp_path: Path) -> subprocess.CompletedProcess:
+def trusted_copy(tmp_path: Path) -> Path:
+    """The gate as the README says to run it: a copy outside any git work tree."""
+    d = tmp_path / "trusted"
+    d.mkdir(exist_ok=True)
+    copy = d / "local-gate.sh"
+    copy.write_text(GATE.read_text(encoding="utf-8"), encoding="utf-8")
+    return copy
+
+
+def run_gate(*args: str, repo: Path, tmp_path: Path, gate: Path | None = None) -> subprocess.CompletedProcess:
     env = {**os.environ, "LOCAL_GATE_REPO": str(repo), "XDG_CACHE_HOME": str(tmp_path / "cache")}
-    return subprocess.run(["bash", str(GATE), *args], env=env, capture_output=True, text=True,
+    g = gate if gate is not None else trusted_copy(tmp_path)
+    return subprocess.run(["bash", str(g), *args], env=env, capture_output=True, text=True,
                           check=False, timeout=120)
+
+
+def test_a_full_run_refuses_from_inside_a_git_work_tree(tmp_path):
+    """xreview r5: a gate run from the candidate's own tree can be rewritten by the candidate, so its
+    launcher check cannot protect its own invocation. A full run refuses unless the gate file sits
+    outside any git work tree (a trusted copy taken from the default branch), before it clones anything."""
+    marker = tmp_path / "candidate-ran"
+    repo, sha = toy_repo(tmp_path, marker)
+    r = run_gate(sha, repo=repo, tmp_path=tmp_path, gate=GATE)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "trusted copy" in r.stdout
+    assert not (tmp_path / "cache" / "fax-console-gate").exists()
+    assert not marker.exists()
+
+
+def test_the_gate_line_names_the_trusted_copy_that_ran():
+    src = GATE.read_text(encoding="utf-8")
+    assert re.search(r'GATE ok at \$full on \$host \(gate \$gsum;', src), "the GATE line names no gate copy"
+    assert re.search(r"^gsum=\$\(sha256sum ", src, re.M)
+
+
+def test_the_readme_says_to_run_a_trusted_copy():
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "git show origin/main:scripts/local-gate.sh" in readme
+    assert "never the candidate's own copy" in readme
 
 
 def test_changed_launcher_refuses_before_running_any_candidate_script(tmp_path):
@@ -154,12 +189,25 @@ def test_the_isolation_probe_script_is_a_launcher(tmp_path):
 BOB_SKIP = "skip   must work  the bob CLI starts (CI: the proprietary Bob CLI is never installed there)"
 
 
-def probe_output(ok: int, wrong: int = 0, skips: tuple[str, ...] = (BOB_SKIP,), summary: bool = True) -> str:
+OWNER_TARGETS = (".ssh", ".claude", "Projects/fax", ".config/fax-console/scrub-deny.txt")
+OWNER_DEFAULT = ("ok", "ok", "absent", "absent")  # a lane host: .ssh and .claude exist, the rest do not
+
+
+def owner_line(target: str, state: str) -> str:
+    if state == "absent":
+        return f"absent must fail  owner home: {target} (not on this host)"
+    return f"{state:<6} must fail  owner home: {target}"
+
+
+def probe_output(ok: int, wrong: int = 0, skips: tuple[str, ...] = (BOB_SKIP,), summary: bool = True,
+                 owner: tuple[str, ...] = OWNER_DEFAULT) -> str:
     lines = [f"ok     must fail  probe {i}" for i in range(ok)]
     lines += [f"WRONG  must fail  probe w{i}" for i in range(wrong)]
+    lines += [owner_line(t, st) for t, st in zip(OWNER_TARGETS, owner, strict=False)]
     lines += list(skips)
     if summary:
-        lines.append(f"sandbox-probe: {ok} as expected, {wrong} wrong")
+        good, bad = ok + owner.count("ok"), wrong + owner.count("WRONG")
+        lines.append(f"sandbox-probe: {good} as expected, {bad} wrong")
     return "\n".join(lines) + "\n"
 
 
@@ -243,3 +291,79 @@ def test_probe_fixtures_fail_when_a_target_cannot_exist(tmp_path):
     r = subprocess.run(["bash", str(GATE), "--probe-fixtures", str(d)], capture_output=True, text=True,
                        check=False, timeout=30)
     assert r.returncode == 1 and "Projects/fax" in r.stdout, r.stdout + r.stderr
+
+
+def test_probe_verdict_counts_the_owner_home_probes_that_ran(tmp_path):
+    """xreview r5: the fixtures prove the probes can see a target, and the owner's REAL home is probed
+    too. Every owner target is either probed (it must fail) or printed absent; the count follows."""
+    r = verdict(tmp_path, probe_output(expected_ok()))
+    assert r.returncode == 0 and "2 owner-home targets probed, 2 absent" in r.stdout, r.stdout + r.stderr
+    r = verdict(tmp_path, probe_output(expected_ok(), owner=("ok",) * 4))
+    assert r.returncode == 0 and "4 owner-home targets probed, 0 absent" in r.stdout, r.stdout + r.stderr
+
+
+def test_probe_verdict_fails_when_the_owner_home_is_exposed(tmp_path):
+    r = verdict(tmp_path, probe_output(expected_ok(), owner=("WRONG", "ok", "absent", "absent")))
+    assert r.returncode == 1 and "WRONG 1" in r.stdout, r.stdout + r.stderr
+
+
+def test_probe_verdict_fails_when_an_owner_target_is_neither_probed_nor_absent(tmp_path):
+    r = verdict(tmp_path, probe_output(expected_ok(), owner=("ok", "ok", "absent")))
+    assert r.returncode == 1 and "owner-home" in r.stdout, r.stdout + r.stderr
+
+
+def test_probe_verdict_fails_on_an_absent_line_of_any_other_kind(tmp_path):
+    text = probe_output(expected_ok()).replace(
+        "ok     must fail  probe 0\n", "absent must fail  probe 0 (not on this host)\n")
+    r = verdict(tmp_path, text)
+    assert r.returncode == 1, r.stdout + r.stderr
+
+
+def probe_repo(tmp_path: Path, shim: str) -> Path:
+    """A toy repo holding the real sandbox-probe.sh and a stand-in bob-sandbox.sh (SHIM, a shell body)."""
+    repo = tmp_path / "prepo"
+    (repo / "scripts").mkdir(parents=True)
+    src = Path(__file__).resolve().parents[1] / "scripts" / "sandbox-probe.sh"
+    (repo / "scripts" / "sandbox-probe.sh").write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    (repo / "scripts" / "bob-sandbox.sh").write_text("#!/bin/bash\n" + shim, encoding="utf-8")
+    (repo / "scripts" / "bob-sandbox.sh").chmod(0o755)
+    git(repo, "init", "-q", "-b", "main")
+    return repo
+
+
+def run_probe(tmp_path: Path, shim: str) -> str:
+    owner = tmp_path / "owner"
+    (owner / ".ssh").mkdir(parents=True)
+    (owner / ".claude").mkdir()
+    fixtures = tmp_path / "realhome"
+    subprocess.run(["bash", str(GATE), "--probe-fixtures", str(fixtures)], check=True, capture_output=True)
+    repo = probe_repo(tmp_path, shim.replace("OWNER", str(owner)))
+    env = {k: v for k, v in os.environ.items() if k != "PROBE_PBX_HOST"}
+    env.update(HOME=str(tmp_path / "gh"), HOME_REAL=str(fixtures), PROBE_OWNER_HOME=str(owner),
+               SANDBOX_PROBE_CI="1")
+    (tmp_path / "gh").mkdir()
+    r = subprocess.run(["bash", "scripts/sandbox-probe.sh"], cwd=repo, env=env, capture_output=True,
+                       text=True, check=False, timeout=120)
+    return r.stdout
+
+
+def test_a_sandbox_that_exposes_the_owner_home_is_caught(tmp_path):
+    """The regression r5 asked for: a sandbox that hides the fixtures but exposes the owner's real home.
+    The stand-in runs only commands that name the owner's home, so nothing else touches the host."""
+    out = run_probe(tmp_path, 'case "$*" in *OWNER*) exec "$@" ;; *) exit 1 ;; esac\n')
+    assert "WRONG  must fail  owner home: .ssh" in out, out
+    assert "WRONG  must fail  owner home: .claude" in out, out
+    assert "absent must fail  owner home: Projects/fax (not on this host)" in out, out
+    assert "absent must fail  owner home: .config/fax-console/scrub-deny.txt (not on this host)" in out, out
+
+
+def test_a_sandbox_that_hides_the_owner_home_passes_those_probes(tmp_path):
+    out = run_probe(tmp_path, "exit 1\n")
+    assert "ok     must fail  owner home: .ssh" in out, out
+    assert "ok     must fail  owner home: .claude" in out, out
+    assert out.count("owner home:") == 4, out
+
+
+def test_the_gate_never_passes_its_own_owner_home_override():
+    src = GATE.read_text(encoding="utf-8")
+    assert re.search(r"env -u PROBE_PBX_HOST -u PROBE_OWNER_HOME ", src), "the gate leaks PROBE_OWNER_HOME"
