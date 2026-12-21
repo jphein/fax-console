@@ -7,14 +7,24 @@
 #   scrub            scripts/scrub-check.sh             nothing identifying in the tree
 #   scrub-history    scripts/scrub-check.sh --history   nothing identifying in any commit, message, name, identity or tag
 #   legacy-baseline  legacy/ unchanged since the baseline-2026-09-28 tag
+#   isolation        scripts/sandbox-probe.sh            every isolation probe against the REAL bob-sandbox.sh and
+#                                                         this host's bubblewrap (ci.yml's "sandbox" job), BEFORE
+#                                                         any candidate test runs: a failure stops the gate there
 #   tests            scripts/test.sh -rs                 pytest + ruff INSIDE the OS sandbox (scripts/bob-sandbox.sh)
 # The tests never run unsandboxed here: a test suite executes whatever it contains, and this host is not a
 # disposable runner. test.sh is the only path, exactly as on the workstation.
 #
+# The isolation step passes only when the probe script reaches its final summary line with exactly
+# PROBE_EXPECT_OK probes as expected, no WRONG, and no skip but the declared Bob-CLI one (the gate never installs
+# Bob), as the CI job asserted. Bump PROBE_EXPECT_OK when a probe is added; `--probe-verdict FILE` prints the
+# verdict for a saved probe output (the tests drive it). Targets absent on this host make some probes vacuous
+# (the PBX ssh block, the LAN and global-IPv6 ranges, the private deny-list): the probe script says which.
+#
 # The candidate's own scripts set up that sandbox, so a candidate that changes them could run anything on this
 # host before the sandbox exists. The gate therefore refuses (exit 2), before running any script of the candidate,
 # when the commit changes a LAUNCHER relative to the default branch: scripts/local-gate.sh, scripts/test.sh,
-# scripts/bob-sandbox.sh, scripts/scrub-check.sh, scripts/bob_lock_check.py (git compares them; none is run).
+# scripts/bob-sandbox.sh, scripts/scrub-check.sh, scripts/bob_lock_check.py, scripts/sandbox-probe.sh (git
+# compares them; none is run).
 # A person reads that diff, then reruns with --launchers-reviewed; the GATE line names the changed launchers.
 # Host-side Python always runs with -I (AGENTS.md), so no module in the caller's directory or the clone is imported.
 #
@@ -22,7 +32,8 @@
 #   - pdftotext is missing while a PDF is in the history (CI installed poppler-utils for the scrub's PDF text scan);
 #   - node is missing (the static-page test runs app.js under node; CI required it, so the gate does too);
 #   - bubblewrap, `sudo -n systemd-run` or python3's venv module is missing (bob-sandbox.sh needs all three);
-#   - tmux is missing (CI installed it for bob-run.sh's tmux-mode tests).
+#   - tmux is missing (CI installed it for bob-run.sh's tmux-mode tests);
+#   - ssh-agent is missing (the isolation step starts one, so the "agent is reachable" probe has a real agent).
 # A skip of the node test or of a tmux test also fails the gate (CI required them; a skip would read as green).
 #
 # The sandbox binds Bob's npm package from $HOME. The gate never installs Bob: it runs test.sh with HOME set to a
@@ -32,9 +43,35 @@
 # Exit 0 only when every step passed · 1 a step failed · 2 the host cannot run the gate, or launchers changed
 # without --launchers-reviewed · 64 usage.
 #
-# Not covered (ci.yml had them): the Python 3.10/3.12/3.14 matrix (this runs the host's python3; the GATE line
-# names its version), and the "sandbox isolation" job: run scripts/sandbox-probe.sh by hand on the workstation.
+# Not covered (ci.yml had it): the Python 3.10/3.12/3.14 matrix (this runs the host's python3; the GATE line
+# names its version).
 set -u
+PROBE_EXPECT_OK=56   # ci.yml's EXPECT_OK: every probe but the declared Bob-CLI skip
+BOB_SKIP='the bob CLI starts'
+probe_verdict() {  # probe_verdict FILE: one `isolation rc=N :: …` line; 0 only for the exact expected result
+  local f=$1 ok wrong skips nskip why=""
+  [ -s "$f" ] || { echo "isolation rc=1 :: no probe output"; return 1; }
+  ok=$(grep -c '^ok ' "$f")
+  wrong=$(grep -c '^WRONG' "$f")
+  skips=$(grep '^skip' "$f")
+  nskip=$(printf '%s' "$skips" | grep -c .)
+  [ "$wrong" -eq 0 ] || why="$why; a probe came out WRONG"
+  [ "$ok" -eq "$PROBE_EXPECT_OK" ] || why="$why; $ok as expected, not $PROBE_EXPECT_OK"
+  { [ "$nskip" -eq 1 ] && printf '%s' "$skips" | grep -q "$BOB_SKIP"; } \
+    || why="$why; only the Bob-CLI skip may skip, got $nskip skip(s)"
+  grep -qx "sandbox-probe: $ok as expected, $wrong wrong" "$f" \
+    || why="$why; no final summary line (the probe script did not reach its end)"
+  if [ -z "$why" ]; then
+    echo "isolation rc=0 :: $ok of $PROBE_EXPECT_OK probes as expected, WRONG 0, the Bob-CLI skip only"
+    return 0
+  fi
+  echo "isolation rc=1 :: $ok of $PROBE_EXPECT_OK as expected, WRONG $wrong, skips $nskip${why}"
+  return 1
+}
+if [ "${1:-}" = --probe-verdict ]; then
+  [ $# -eq 2 ] || { echo "usage: local-gate.sh --probe-verdict FILE" >&2; exit 64; }
+  probe_verdict "$2"; exit $?
+fi
 reviewed=0
 if [ "${1:-}" = --launchers-reviewed ]; then reviewed=1; shift; fi
 sha=${1:-}
@@ -50,6 +87,7 @@ command -v node >/dev/null || missing+=("node")
 command -v bwrap >/dev/null || missing+=("bwrap")
 sudo -n systemd-run --version >/dev/null 2>&1 || missing+=("sudo -n systemd-run")
 command -v tmux >/dev/null || missing+=("tmux")
+command -v ssh-agent >/dev/null || missing+=("ssh-agent")
 python3 -I -c 'import venv, ensurepip' 2>/dev/null || missing+=("the venv and ensurepip modules")
 base=${XDG_CACHE_HOME:-$HOME/.cache}/fax-console-gate
 mkdir -p "$base" && work=$(mktemp -d "$base/run.XXXXXX") || { echo "GATE FAIL at $sha on $host: no work dir under $base" >&2; exit 2; }
@@ -64,7 +102,8 @@ full=$(git rev-parse HEAD)
 if [ -n "$(git ls-files -- .venv)" ] || [ -e .venv ] || [ -L .venv ]; then
   echo "GATE FAIL at $full on $host: the commit carries a .venv (the gate builds its own); remove it from the branch"; exit 2
 fi
-launchers=(scripts/local-gate.sh scripts/test.sh scripts/bob-sandbox.sh scripts/scrub-check.sh scripts/bob_lock_check.py)
+launchers=(scripts/local-gate.sh scripts/test.sh scripts/bob-sandbox.sh scripts/scrub-check.sh scripts/bob_lock_check.py
+           scripts/sandbox-probe.sh)
 defb=$(git symbolic-ref -q --short refs/remotes/origin/HEAD) || { echo "GATE FAIL at $full on $host: no default branch to compare the launchers with"; exit 2; }
 changed=$(git diff --name-only "$defb" HEAD -- "${launchers[@]}" | tr '\n' ' ')
 changed=${changed% }
@@ -99,6 +138,30 @@ if ! { python3 -I -m venv .venv && .venv/bin/python -I -m pip install -q --disab
 fi
 gh=$work/home
 mkdir -p "$gh/.npm-global/lib/node_modules/bobshell/dist" && : > "$gh/.npm-global/lib/node_modules/bobshell/dist/bob.js"
+# isolation: every probe against the real sandbox on this host, before any candidate test runs. Same fixtures as
+# ci.yml's "sandbox" job where they live in the gate's own HOME (a global CLI dir for the "other global CLIs"
+# probe; a real ssh-agent for the "agent is reachable" probe); nothing is created in the real home.
+mkdir -p "$gh/.npm-global/lib/node_modules/@bitwarden"
+probe_out=$work/probe.out
+(
+  eval "$(ssh-agent -s)" >/dev/null 2>&1
+  if [ -S "${SSH_AUTH_SOCK:-}" ]; then
+    env -u PROBE_PBX_HOST HOME="$gh" SANDBOX_PROBE_CI=1 timeout 600 bash scripts/sandbox-probe.sh >"$probe_out" 2>&1
+    r=$?
+  else
+    echo "WRONG  ssh-agent did not start: the agent probe would pass vacuously" >"$probe_out"; r=1
+  fi
+  [ -z "${SSH_AGENT_PID:-}" ] || kill "$SSH_AGENT_PID" 2>/dev/null
+  exit "$r"
+)
+prc=$?
+v=$(probe_verdict "$probe_out"); vrc=$?
+echo "$v; probe script exit $prc"
+if [ "$vrc" -ne 0 ] || [ "$prc" -ne 0 ]; then
+  grep '^WRONG' "$probe_out" | head -n 5 | cut -c1-200
+  echo "GATE FAIL at $full on $host (python $pyv)$lnote: the isolation probes failed, so no candidate test ran"
+  exit 1
+fi
 step tests env HOME="$gh" bash scripts/test.sh -rs
 if printf '%s\n' "$LAST_OUT" | grep -q 'SKIPPED.*node runs app.js'; then
   echo "tests-node rc=1 :: the static-page test was skipped (node not visible inside the sandbox); CI required it"
@@ -109,7 +172,7 @@ if printf '%s\n' "$LAST_OUT" | grep -q 'SKIPPED.*needs tmux'; then
   rc=1
 fi
 if [ "$rc" -eq 0 ]; then
-  echo "GATE ok at $full on $host (python $pyv; pdftotext for $pdfs PDF paths): scrub, scrub-history, legacy-baseline, tests$lnote"
+  echo "GATE ok at $full on $host (python $pyv; pdftotext for $pdfs PDF paths): scrub, scrub-history, legacy-baseline, isolation, tests$lnote"
 else
   echo "GATE FAIL at $full on $host (python $pyv)$lnote"
 fi
