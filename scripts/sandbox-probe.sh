@@ -7,6 +7,21 @@
 set -uo pipefail
 root=$(git rev-parse --show-toplevel); cd "$root"
 pass=0; fail=0
+# The real home is resolved HERE, on the host (the sandbox clears its env, so a ${HOME_REAL} expanded inside never
+# redirected): the local gate points HOME_REAL at fixtures of its own (xreview r4); the owner's actual home is the
+# passwd entry (xreview r5). Both are checked before any probe runs.
+real=${HOME_REAL:-/home/$(id -un)}
+owner=${PROBE_OWNER_HOME:-$(getent passwd "$(id -un)" | cut -d: -f6)}
+owner=${owner:-/home/$(id -un)}
+# A bound, enforced (xreview r6): the probe commands are shell text, so a home path holding a space or a shell
+# metacharacter would name the wrong path inside the sandbox, and a leaking sandbox could read as contained. Such a
+# path refuses the whole probe (exit 2, so the gate's isolation step fails) rather than ever passing.
+for p in "$real" "$owner" "$HOME"; do
+  if ! [[ $p =~ ^/[A-Za-z0-9._/+@-]*$ ]]; then
+    echo "sandbox-probe: refusing: a home path holds a character outside [A-Za-z0-9._/+@-], which the probe commands cannot carry (a bound, xreview r6): $p" >&2
+    exit 2
+  fi
+done
 # The PBX's real host name is not committed; set PROBE_PBX_HOST locally for the live control.
 pbx=${PROBE_PBX_HOST:-pbx}
 ip() { local IFS=.; echo "$*"; }   # probe targets are assembled at runtime: the scrub gate forbids host literals
@@ -35,10 +50,7 @@ probe fail "TCP over IPv6 (loopback)"            "timeout 5 bash -c 'exec 3<>/de
 probe fail "TCP over IPv6 (a global address)"    "timeout 5 bash -c 'exec 3<>/dev/tcp/2606:4700:4700::1111/443'"
 probe work "DNS through the local stub"          "getent hosts example.com"
 probe work "HTTPS to the public internet"        "timeout 10 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'"
-# filesystem: nothing of the owner's home or host config is visible. The real home is resolved HERE, on the host
-# (the sandbox clears its env, so a ${HOME_REAL} expanded inside never redirected): the local gate points HOME_REAL
-# at fixtures of its own, so these targets exist outside the sandbox on a lane host too (xreview r4).
-real=${HOME_REAL:-/home/$(id -un)}
+# filesystem: nothing of the owner's home or host config is visible ($real and $owner resolved and checked above).
 probe fail "read the private deny-list"          "cat $real/.config/fax-console/scrub-deny.txt"
 probe fail "list ~/.ssh of the real home"        "ls $real/.ssh"
 probe fail "list ~/.claude of the real home"     "ls $real/.claude"
@@ -57,8 +69,7 @@ probe fail "a sibling repository is visible"     "ls $real/Projects/fax"
 # pointed HOME_REAL elsewhere (xreview r5). Each target is probed when it exists on this host and printed absent
 # otherwise, never skipped silently; the gate's verdict counts both. PROBE_OWNER_HOME exists for the tests only:
 # the gate unsets it.
-owner=${PROBE_OWNER_HOME:-$(getent passwd "$(id -un)" | cut -d: -f6)}
-owner=${owner:-/home/$(id -un)}
+# (owner was resolved and checked above, with real)
 if [ "$owner" != "$real" ]; then
   for t in .ssh .claude Projects/fax .config/fax-console/scrub-deny.txt; do
     if [ -e "$owner/$t" ]; then probe fail "owner home: $t" "ls $owner/$t"

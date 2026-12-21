@@ -92,6 +92,16 @@ whole history, and a check that `legacy/` has not changed since the baseline. (G
 this repository since 2026-12-15; the gate runs the checks the old CI workflow ran, on the host's Python.) A private list of the real
 values gates every commit locally and never leaves the owner's machine.
 
+Known bounds of the gate, as of this version (each is a tracked follow-up, not a silent gap):
+
+- Home paths must be plain. The isolation probes are shell commands built as text, so a home or fixture path holding
+  a space or a shell metacharacter could name the wrong path inside the sandbox. The probe refuses such a path
+  (exit 2, so the gate fails) instead of quoting it; quoting each target is the follow-up.
+- The owner-home verdict counts its four result lines (each probed or printed absent) but does not yet check that
+  the four name four different targets; the probe script prints each target once, from a fixed list.
+- The orchestration around the steps (host-Python isolation, the tmux rule, "a failed probe stops the tests") is
+  covered by early-refusal tests and source checks, not by an end-to-end run of a passing and a failing gate.
+
 ### The one live send
 
 `fax test` sends a test page to [Faxbeep](https://faxbeep.com), a public test inbox, and never to
