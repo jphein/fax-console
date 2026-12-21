@@ -210,3 +210,36 @@ def test_probe_verdict_fails_on_an_empty_or_missing_output(tmp_path):
     r = subprocess.run(["bash", str(GATE), "--probe-verdict", str(tmp_path / "nope")], capture_output=True,
                        text=True, check=False, timeout=30)
     assert r.returncode == 1
+
+
+REAL_HOME_TARGETS = (".ssh", ".claude", "Projects/fax", ".config/fax-console/scrub-deny.txt")
+
+
+def test_real_home_probes_resolve_their_targets_on_the_host():
+    """xreview r4: the four real-home probes must name a target resolved on the HOST (HOME_REAL, else
+    /home/<user>). Escaped, ${HOME_REAL} was expanded inside the sandbox, whose env is cleared, so it never
+    redirected, and on a gate host where a target is absent the probe passed vacuously."""
+    src = (Path(__file__).resolve().parents[1] / "scripts" / "sandbox-probe.sh").read_text(encoding="utf-8")
+    assert re.search(r'^real=\$\{HOME_REAL:-/home/\$\(id -un\)\}$', src, re.M), "no host-side real home"
+    for t in REAL_HOME_TARGETS:
+        assert re.search(r'probe fail "[^"]+"\s+"(cat|ls) \$real/' + re.escape(t) + '"', src), t
+    assert "\\${HOME_REAL" not in src
+
+
+def test_probe_fixtures_make_every_real_home_target_exist(tmp_path):
+    d = tmp_path / "realhome"
+    r = subprocess.run(["bash", str(GATE), "--probe-fixtures", str(d)], capture_output=True, text=True,
+                       check=False, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+    for t in REAL_HOME_TARGETS:
+        assert (d / t).exists(), t
+    assert "zz-" in (d / ".config/fax-console/scrub-deny.txt").read_text(encoding="utf-8")  # fictional only
+
+
+def test_probe_fixtures_fail_when_a_target_cannot_exist(tmp_path):
+    d = tmp_path / "realhome"
+    d.mkdir()
+    (d / "Projects").write_text("a file where a directory must be\n", encoding="utf-8")
+    r = subprocess.run(["bash", str(GATE), "--probe-fixtures", str(d)], capture_output=True, text=True,
+                       check=False, timeout=30)
+    assert r.returncode == 1 and "Projects/fax" in r.stdout, r.stdout + r.stderr
