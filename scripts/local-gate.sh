@@ -59,6 +59,11 @@ git clone -q "$src" "$repo" || { echo "GATE FAIL at $sha on $host: clone of $src
 cd "$repo" || exit 2
 git -c advice.detachedHead=false checkout -q "$sha" 2>/dev/null || { echo "GATE FAIL at $sha on $host: no such commit in $src"; exit 2; }
 full=$(git rev-parse HEAD)
+# The gate builds .venv itself, and `python3 -m venv` keeps what is already there, so a tracked .venv (a file, a dir
+# or a symlink) would hand the host a candidate's own interpreter. Refuse before any step runs.
+if [ -n "$(git ls-files -- .venv)" ] || [ -e .venv ] || [ -L .venv ]; then
+  echo "GATE FAIL at $full on $host: the commit carries a .venv (the gate builds its own); remove it from the branch"; exit 2
+fi
 launchers=(scripts/local-gate.sh scripts/test.sh scripts/bob-sandbox.sh scripts/scrub-check.sh scripts/bob_lock_check.py)
 defb=$(git symbolic-ref -q --short refs/remotes/origin/HEAD) || { echo "GATE FAIL at $full on $host: no default branch to compare the launchers with"; exit 2; }
 changed=$(git diff --name-only "$defb" HEAD -- "${launchers[@]}" | tr '\n' ' ')
