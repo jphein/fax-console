@@ -50,7 +50,7 @@ command -v node >/dev/null || missing+=("node")
 command -v bwrap >/dev/null || missing+=("bwrap")
 sudo -n systemd-run --version >/dev/null 2>&1 || missing+=("sudo -n systemd-run")
 command -v tmux >/dev/null || missing+=("tmux")
-python3 -I -c 'import venv, ensurepip' 2>/dev/null || missing+=("python3 venv/ensurepip")
+python3 -I -c 'import venv, ensurepip' 2>/dev/null || missing+=("the venv and ensurepip modules")
 base=${XDG_CACHE_HOME:-$HOME/.cache}/fax-console-gate
 mkdir -p "$base" && work=$(mktemp -d "$base/run.XXXXXX") || { echo "GATE FAIL at $sha on $host: no work dir under $base" >&2; exit 2; }
 trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
