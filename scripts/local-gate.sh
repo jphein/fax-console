@@ -92,7 +92,12 @@ python3 -I -c 'import venv, ensurepip' 2>/dev/null || missing+=("the venv and en
 base=${XDG_CACHE_HOME:-$HOME/.cache}/fax-console-gate
 mkdir -p "$base" && work=$(mktemp -d "$base/run.XXXXXX") || { echo "GATE FAIL at $sha on $host: no work dir under $base" >&2; exit 2; }
 trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
-repo=$work/repo
+# The clone sits alone in its own directory, away from the gate's HOME ($work/home): bob-sandbox.sh binds paths
+# under $HOME at the same place, so a HOME next to the clone would show up beside it inside the sandbox and the
+# "see the directory above the repo" probe would read a sibling (the first lane-host run, c6d22d6). A marker beside the clone makes
+# that probe real on the host, as ci.yml's ../.sandbox-probe-sibling did.
+mkdir -p "$work/tree" && : > "$work/tree/.sandbox-probe-sibling"
+repo=$work/tree/repo
 git clone -q "$src" "$repo" || { echo "GATE FAIL at $sha on $host: clone of $src failed"; exit 2; }
 cd "$repo" || exit 2
 git -c advice.detachedHead=false checkout -q "$sha" 2>/dev/null || { echo "GATE FAIL at $sha on $host: no such commit in $src"; exit 2; }
