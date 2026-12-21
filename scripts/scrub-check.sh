@@ -30,17 +30,18 @@
 #      hostnames, names), read from $FAX_CONSOLE_SCRUB_DENY or
 #      ~/.config/fax-console/scrub-deny.txt: one regex per line, matched ignoring case. It never
 #      enters the repo: a checker that lists the secrets it guards publishes them.
-#      WHERE IT LIVES (flow row 82803da2, 2026-12-18): on the one host that holds it, never on a
-#      gate host, and not as hashes either. A sha256 of a guessable value IS the value: with the
+#      WHERE IT LIVES (flow row 82803da2): as the plain file only, placed from the vault on the
+#      hosts that gate (the owner's own; jp-only, 0600; done 2026-12-20), never as hashes and never
+#      anywhere else. A sha256 of a guessable value IS the value: with the
 #      length known, a 9-12 digit number is brute-forced from its hash in seconds, and so is any
 #      value with structure (an account id, a prefix plus a counter, a name, an address, a word).
 #      A value may go to another host hashed ONLY when it was generated at random with at least
 #      128 bits of entropy (a random token, say). Length and character classes never qualify a
 #      value: "Company-Account-00001" is long, mixed and cheap to guess. Structured identifiers and
-#      dictionary-derived values stay on the one host whatever their length. No entry of the list
-#      qualified when this was written (it holds identifiers), so the whole list stays on the one host: scripts/local-gate.sh says in
-#      its GATE line whether the private rules ran, and where they did not, the scrub and --history
-#      are run again on the host that holds the list.
+#      dictionary-derived values never travel hashed, whatever their length. No entry of the list
+#      qualified (it holds identifiers), so it is never hashed: scripts/local-gate.sh says in its GATE
+#      line whether the private rules ran, and where they did not (a host without the file), the
+#      scrub and --history are run again on a host that holds the list.
 # Anything that cannot be read as text (a binary, a PDF) is a finding until a person has
 # reviewed it and listed its blob id in REVIEWED_BINARIES.
 #

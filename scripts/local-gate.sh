@@ -103,10 +103,11 @@ if [ "${1:-}" = --probe-verdict ]; then
   [ $# -eq 2 ] || { echo "usage: local-gate.sh --probe-verdict FILE" >&2; exit 64; }
   probe_verdict "$2"; exit $?
 fi
-# THE PRIVATE RULES (flow row 82803da2): the private deny-list holds short identifiers, so it lives on
-# one host only and never reaches a gate host (the rule is in the scrub-check.sh header). Where the list
-# is absent the scrub steps run the generic rules only, and the GATE line says so: the private rules are
-# then a separate run of scripts/scrub-check.sh and --history on the host that holds the list.
+# THE PRIVATE RULES (flow row 82803da2): the private deny-list holds short identifiers, so it travels only
+# as the plain file, placed from the vault on the hosts that gate, never hashed (the rule is in the
+# scrub-check.sh header). Where the list is absent the scrub steps run the generic rules only, and the GATE
+# line says so: the private rules are then a separate run of scripts/scrub-check.sh and --history on a host
+# that holds the list. --require-deny makes that impossible to miss.
 #   local-gate.sh --deny-status        one line: whether the private rules run on this host (a count only)
 #   local-gate.sh --require-deny SHA   refuse (exit 2) before anything else when this host has no list
 # The preflight below and the two scrub steps (which run inside the clone) must read the SAME file, so an
