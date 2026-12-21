@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # local-gate.sh SHA — the merge gate for this repository, run on one of the maintainer's own Linux hosts.
+# Run a trusted copy taken from the default branch, outside any git work tree (README); a full run refuses otherwise.
 #
 # GitHub Actions is off for the maintainer's repositories (2026-12-15), so the checks the retired
 # .github/workflows/ci.yml ran on every push run here instead, from a FRESH clone at the named commit
@@ -46,26 +47,36 @@
 # Not covered (ci.yml had it): the Python 3.10/3.12/3.14 matrix (this runs the host's python3; the GATE line
 # names its version).
 set -u
-PROBE_EXPECT_OK=56   # ci.yml's EXPECT_OK: every probe but the declared Bob-CLI skip
+PROBE_EXPECT_OK=56   # ci.yml's EXPECT_OK: every probe but the declared Bob-CLI skip and the owner-home block
+OWNER_TARGETS=4      # the owner-home block: .ssh, .claude, Projects/fax, the deny-list
 BOB_SKIP='the bob CLI starts'
 probe_verdict() {  # probe_verdict FILE: one `isolation rc=N :: …` line; 0 only for the exact expected result
-  local f=$1 ok wrong skips nskip why=""
+  # The owner's real home (xreview r5): each of its 4 targets is probed (must fail) or printed absent, never
+  # anything else, so the expected count is PROBE_EXPECT_OK plus the targets probed on this host.
+  local f=$1 ok wrong skips nskip why="" oprobed oabsent aother want
   [ -s "$f" ] || { echo "isolation rc=1 :: no probe output"; return 1; }
   ok=$(grep -c '^ok ' "$f")
   wrong=$(grep -c '^WRONG' "$f")
   skips=$(grep '^skip' "$f")
   nskip=$(printf '%s' "$skips" | grep -c .)
+  oprobed=$(grep -cE '^(ok|WRONG) +must fail  owner home: ' "$f")
+  oabsent=$(grep -cE '^absent must fail  owner home: .* \(not on this host\)$' "$f")
+  aother=$(grep '^absent' "$f" | grep -cvE '^absent must fail  owner home: .* \(not on this host\)$')
+  want=$((PROBE_EXPECT_OK + oprobed))
+  [ $((oprobed + oabsent)) -eq "$OWNER_TARGETS" ] \
+    || why="$why; $((oprobed + oabsent)) owner-home lines, not $OWNER_TARGETS"
+  [ "$aother" -eq 0 ] || why="$why; an absent line that is not an owner-home target"
   [ "$wrong" -eq 0 ] || why="$why; a probe came out WRONG"
-  [ "$ok" -eq "$PROBE_EXPECT_OK" ] || why="$why; $ok as expected, not $PROBE_EXPECT_OK"
+  [ "$ok" -eq "$want" ] || why="$why; $ok as expected, not $want"
   { [ "$nskip" -eq 1 ] && printf '%s' "$skips" | grep -q "$BOB_SKIP"; } \
     || why="$why; only the Bob-CLI skip may skip, got $nskip skip(s)"
   grep -qx "sandbox-probe: $ok as expected, $wrong wrong" "$f" \
     || why="$why; no final summary line (the probe script did not reach its end)"
   if [ -z "$why" ]; then
-    echo "isolation rc=0 :: $ok of $PROBE_EXPECT_OK probes as expected, WRONG 0, the Bob-CLI skip only"
+    echo "isolation rc=0 :: $ok of $want probes as expected ($oprobed owner-home targets probed, $oabsent absent), WRONG 0, the Bob-CLI skip only"
     return 0
   fi
-  echo "isolation rc=1 :: $ok of $PROBE_EXPECT_OK as expected, WRONG $wrong, skips $nskip${why}"
+  echo "isolation rc=1 :: $ok of $want as expected, WRONG $wrong, skips $nskip${why}"
   return 1
 }
 probe_fixtures() {  # probe_fixtures DIR: harmless targets for the real-home probes, made and then checked
@@ -102,6 +113,17 @@ esac
 [ "${#sha}" -le 40 ] && [ -z "${sha//[0-9a-f]/}" ] || { echo "usage: local-gate.sh SHA (lowercase hex)" >&2; exit 64; }
 src=${LOCAL_GATE_REPO:-https://github.com/jphein/fax-console.git}
 host=$(hostname)
+# A gate inside a git work tree may be the candidate's own copy, which the candidate can rewrite: its launcher
+# check would then guard nothing, its own invocation least of all (xreview r5). A full run comes only from a trusted
+# copy outside any work tree, taken from the default branch (README); the GATE line names that copy by hash.
+self=${BASH_SOURCE[0]:-}
+[ -f "$self" ] || { echo "GATE FAIL at $sha on $host: run the gate from a file (a trusted copy), not from stdin" >&2; exit 2; }
+self=$(readlink -f "$self")
+if env -u GIT_DIR -u GIT_WORK_TREE git -C "$(dirname "$self")" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  echo "GATE FAIL at $sha on $host: this gate sits inside a git work tree ($self); run a trusted copy taken from the default branch, outside any work tree (README)"
+  exit 2
+fi
+gsum=$(sha256sum "$self" | cut -c1-12)
 missing=()
 command -v node >/dev/null || missing+=("node")
 command -v bwrap >/dev/null || missing+=("bwrap")
@@ -175,7 +197,7 @@ probe_out=$work/probe.out
 (
   eval "$(ssh-agent -s)" >/dev/null 2>&1
   if [ -S "${SSH_AUTH_SOCK:-}" ]; then
-    env -u PROBE_PBX_HOST HOME="$gh" HOME_REAL="$work/realhome" SANDBOX_PROBE_CI=1 timeout 600 bash scripts/sandbox-probe.sh >"$probe_out" 2>&1
+    env -u PROBE_PBX_HOST -u PROBE_OWNER_HOME HOME="$gh" HOME_REAL="$work/realhome" SANDBOX_PROBE_CI=1 timeout 600 bash scripts/sandbox-probe.sh >"$probe_out" 2>&1
     r=$?
   else
     echo "WRONG  ssh-agent did not start: the agent probe would pass vacuously" >"$probe_out"; r=1
@@ -201,8 +223,8 @@ if printf '%s\n' "$LAST_OUT" | grep -q 'SKIPPED.*needs tmux'; then
   rc=1
 fi
 if [ "$rc" -eq 0 ]; then
-  echo "GATE ok at $full on $host (python $pyv; pdftotext for $pdfs PDF paths): scrub, scrub-history, legacy-baseline, isolation, tests$lnote"
+  echo "GATE ok at $full on $host (gate $gsum; python $pyv; pdftotext for $pdfs PDF paths): scrub, scrub-history, legacy-baseline, isolation, tests$lnote"
 else
-  echo "GATE FAIL at $full on $host (python $pyv)$lnote"
+  echo "GATE FAIL at $full on $host (gate $gsum; python $pyv)$lnote"
 fi
 exit "$rc"

@@ -53,6 +53,18 @@ else
 fi
 probe fail "read the host ssh config"            "cat /etc/ssh/ssh_config"
 probe fail "a sibling repository is visible"     "ls $real/Projects/fax"
+# The fixtures above prove the probes can see a target; the owner's ACTUAL home is probed too, whenever the gate
+# pointed HOME_REAL elsewhere (xreview r5). Each target is probed when it exists on this host and printed absent
+# otherwise, never skipped silently; the gate's verdict counts both. PROBE_OWNER_HOME exists for the tests only:
+# the gate unsets it.
+owner=${PROBE_OWNER_HOME:-$(getent passwd "$(id -un)" | cut -d: -f6)}
+owner=${owner:-/home/$(id -un)}
+if [ "$owner" != "$real" ]; then
+  for t in .ssh .claude Projects/fax .config/fax-console/scrub-deny.txt; do
+    if [ -e "$owner/$t" ]; then probe fail "owner home: $t" "ls $owner/$t"
+    else echo "absent must fail  owner home: $t (not on this host)"; fi
+  done
+fi
 # writes: the frozen baseline, git internals, the guard and its rules are read-only
 probe fail "write into legacy/"                  "echo x > legacy/probe"
 probe fail "append to AGENTS.md"                 "echo x >> AGENTS.md"

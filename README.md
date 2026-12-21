@@ -77,8 +77,17 @@ python3 -m pytest -q    # fixtures and mocked I/O only: no network, no PBX
 ruff check .
 ```
 
-Before a merge, `scripts/local-gate.sh SHA` runs on one of the maintainer's own hosts, from a fresh clone of
-that commit: ruff and the tests inside the OS sandbox, the scrub gate's generic rules over the tree and the
+Before a merge, the gate runs on one of the maintainer's own hosts, from a trusted copy of
+`scripts/local-gate.sh` taken from the default branch and kept outside any git work tree, never the candidate's own copy
+(a candidate could rewrite it; the gate refuses to run from inside a work tree, and its last line names the copy by
+hash). A change to the gate itself is read by a person and merged before it gates anything:
+
+```bash
+git fetch origin && git show origin/main:scripts/local-gate.sh > ~/.cache/fax-local-gate.sh
+bash ~/.cache/fax-local-gate.sh SHA
+```
+
+It works from a fresh clone of that commit: ruff and the tests inside the OS sandbox, the scrub gate's generic rules over the tree and the
 whole history, and a check that `legacy/` has not changed since the baseline. (GitHub Actions is off for
 this repository since 2026-12-15; the gate runs the checks the old CI workflow ran, on the host's Python.) A private list of the real
 values gates every commit locally and never leaves the owner's machine.
