@@ -13,6 +13,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 GATE = Path(__file__).resolve().parents[1] / "scripts" / "local-gate.sh"
 
 
@@ -332,19 +334,23 @@ def probe_repo(tmp_path: Path, shim: str) -> Path:
 
 
 def run_probe(tmp_path: Path, shim: str) -> str:
-    owner = tmp_path / "owner"
+    return run_probe_full(tmp_path, shim).stdout
+
+
+def run_probe_full(tmp_path: Path, shim: str, owner_name: str = "owner",
+                   fixtures_name: str = "realhome") -> subprocess.CompletedProcess:
+    owner = tmp_path / owner_name
     (owner / ".ssh").mkdir(parents=True)
     (owner / ".claude").mkdir()
-    fixtures = tmp_path / "realhome"
+    fixtures = tmp_path / fixtures_name
     subprocess.run(["bash", str(GATE), "--probe-fixtures", str(fixtures)], check=True, capture_output=True)
     repo = probe_repo(tmp_path, shim.replace("OWNER", str(owner)))
     env = {k: v for k, v in os.environ.items() if k != "PROBE_PBX_HOST"}
     env.update(HOME=str(tmp_path / "gh"), HOME_REAL=str(fixtures), PROBE_OWNER_HOME=str(owner),
                SANDBOX_PROBE_CI="1")
     (tmp_path / "gh").mkdir()
-    r = subprocess.run(["bash", "scripts/sandbox-probe.sh"], cwd=repo, env=env, capture_output=True,
-                       text=True, check=False, timeout=120)
-    return r.stdout
+    return subprocess.run(["bash", "scripts/sandbox-probe.sh"], cwd=repo, env=env, capture_output=True,
+                          text=True, check=False, timeout=120)
 
 
 def test_a_sandbox_that_exposes_the_owner_home_is_caught(tmp_path):
@@ -362,6 +368,26 @@ def test_a_sandbox_that_hides_the_owner_home_passes_those_probes(tmp_path):
     assert "ok     must fail  owner home: .ssh" in out, out
     assert "ok     must fail  owner home: .claude" in out, out
     assert out.count("owner home:") == 4, out
+
+
+LEAK_SHIM = 'case "$*" in *OWNER*) exec "$@" ;; *) exit 1 ;; esac\n'
+
+
+@pytest.mark.parametrize("owner_name", ["own er", "own;er", "own'er"])
+def test_an_owner_home_the_probe_cannot_quote_makes_it_refuse(tmp_path, owner_name):
+    """xreview r6 B1: probe commands are shell text, so a home path with a space or a shell metacharacter
+    could make a leaking sandbox look contained (the ls names the wrong path and fails). The bound is
+    enforced: such a path makes the probe refuse (exit 2) before any probe runs, never a pass."""
+    r = run_probe_full(tmp_path, LEAK_SHIM, owner_name=owner_name)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "refusing" in r.stderr and "xreview r6" in r.stderr, r.stderr
+    assert "must fail" not in r.stdout, r.stdout
+
+
+def test_a_fixture_home_the_probe_cannot_quote_makes_it_refuse(tmp_path):
+    r = run_probe_full(tmp_path, LEAK_SHIM, fixtures_name="real home")
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "must fail" not in r.stdout, r.stdout
 
 
 def test_the_gate_never_passes_its_own_owner_home_override():
