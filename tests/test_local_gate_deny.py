@@ -1,7 +1,8 @@
 """scripts/local-gate.sh and the private deny-list (flow row 82803da2).
 
-The private deny-list holds short identifiers, so it never leaves one host (see the rule in the
-scrub-check.sh header). A gate host without it runs the generic rules only, and the GATE line must
+The private deny-list holds short identifiers, so it travels only as the plain file, placed from the
+vault on the hosts that gate (see the rule in the scrub-check.sh header), never as hashes. A gate host
+without it runs the generic rules only, and the GATE line must
 say so, not just a stderr note: the private rules are then a separate scrub run on the host that
 holds the list. --require-deny makes a host without the list refuse before anything else runs.
 No clone happens in these tests: --deny-status answers from the list alone, and the
@@ -67,7 +68,9 @@ def test_scrub_header_states_the_hashing_rule():
     assert "generated at random with at least" in head and "128 bits of entropy" in head
     assert "Length and character classes never qualify" in head
     assert "Structured identifiers" in head
-    assert "stays on the one host" in head
+    # 2026-12-20: the owner placed the plain list on the gate hosts from the vault; hashes stay ruled out
+    assert "stays on the one host" not in head
+    assert "placed from the vault" in head and "never as hashes" in head
 
 
 def test_relative_deny_override_is_refused(tmp_path, monkeypatch):
