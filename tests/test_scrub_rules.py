@@ -88,13 +88,13 @@ CAUGHT = [
     ("phone-number", j("xa1df", "202", "555", "0299", "b9f")),                     # glued to a word
     ("phone-number", j("call", "202", "555", "0299", "now")),                      # glued in prose
     ("phone-number", j("(202) ", "555-", "0299")),                                  # formatted
-    # a GitHub comment id is exempt only right after comment/cmt/# or in a github.com URL (2026-12-25): these are numbers
+    # a GitHub comment id is exempt only after comment/cmt or in a comment anchor or route: these are numbers
     ("phone-number", j("comment ", "202-", "555-", "0299")),                     # formatted after "comment"
     ("phone-number", j("comment ", "(202) ", "555-", "0299")),
     ("phone-number", j("comments 1 and ", "202", "555", "0299")),                # not right after the word
     ("phone-number", j("#", "202", "555", "0299", "x")),                         # glued to a word after
-    ("phone-number", j("comment ", "202", "555", "0299", "x")),                  # glued after, even after the word
-    ("phone-number", j("recomment ", "202", "555", "0299")),                     # the word inside another word
+    ("phone-number", j("comment ", "202", "555", "0299", "x")),                  # glued, after the word
+    ("phone-number", j("recomment ", "202", "555", "0299")),                     # the word inside a word
     ("phone-number", j("https://example.com/c/", "202", "555", "0299")),         # a URL, not github.com
     # a bare "#" or any github.com path is no comment anchor (fax-console#52 review r1): these stay numbers
     ("phone-number", j("call #", "202", "555", "0299")),
@@ -155,7 +155,7 @@ PASSED = [
     j('    "', "cafe", "202", "555", "0299", "beef" * 12, 'cc": "a 64-hex id",'),
     j('{"type":"result","task_id":"', "ab", "202", "555", "0299", "cdef" * 5, '"}'),   # Bob's 32 hex
     # GitHub comment ids are ten digits: a merged-by note names the stamp, gate and review comments (cc#536,
-    # 2026-12-25). Exempt right after "comment"/"cmt", after "#", or at the end of a github.com URL path.
+    # 2026-12-25). Exempt after "comment"/"cmt", a comment anchor (#issuecomment-, …) or a comment route.
     j("Oracle comment ", "202", "555", "0299", "."),
     j("(gate cmt ", "202", "555", "0299", ")"),
     j("https://github.com/o/r/pull/5#discussion_r", "202", "555", "0299"),
