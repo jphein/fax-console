@@ -93,6 +93,7 @@ CAUGHT = [
     ("phone-number", j("comment ", "(202) ", "555-", "0299")),
     ("phone-number", j("comments 1 and ", "202", "555", "0299")),                # not right after the word
     ("phone-number", j("#", "202", "555", "0299", "x")),                         # glued to a word after
+    ("phone-number", j("comment ", "202", "555", "0299", "x")),                  # glued after, even after the word
     ("phone-number", j("recomment ", "202", "555", "0299")),                     # the word inside another word
     ("phone-number", j("https://example.com/c/", "202", "555", "0299")),         # a URL, not github.com
     # a bare "#" or any github.com path is no comment anchor (fax-console#52 review r1): these stay numbers
