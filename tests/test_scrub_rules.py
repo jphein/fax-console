@@ -88,6 +88,13 @@ CAUGHT = [
     ("phone-number", j("xa1df", "202", "555", "0299", "b9f")),                     # glued to a word
     ("phone-number", j("call", "202", "555", "0299", "now")),                      # glued in prose
     ("phone-number", j("(202) ", "555-", "0299")),                                  # formatted
+    # a GitHub comment id is exempt only right after comment/cmt/# or in a github.com URL (2026-12-25): these are numbers
+    ("phone-number", j("comment ", "202-", "555-", "0299")),                     # formatted after "comment"
+    ("phone-number", j("comment ", "(202) ", "555-", "0299")),
+    ("phone-number", j("comments 1 and ", "202", "555", "0299")),                # not right after the word
+    ("phone-number", j("#", "202", "555", "0299", "x")),                         # glued to a word after
+    ("phone-number", j("recomment ", "202", "555", "0299")),                     # the word inside another word
+    ("phone-number", j("https://example.com/c/", "202", "555", "0299")),         # a URL, not github.com
 ]
 
 PASSED = [
@@ -139,6 +146,13 @@ PASSED = [
     j("https://github.com/o/r/commit/", "ab", "31015", "0123456789", "cdef" * 5, "abc"),   # IMSI shape
     j('    "', "cafe", "202", "555", "0299", "beef" * 12, 'cc": "a 64-hex id",'),
     j('{"type":"result","task_id":"', "ab", "202", "555", "0299", "cdef" * 5, '"}'),   # Bob's 32 hex
+    # GitHub comment ids are ten digits: a merged-by note names the stamp, gate and review comments (cc#536,
+    # 2026-12-25). Exempt right after "comment"/"cmt", after "#", or at the end of a github.com URL path.
+    j("Oracle comment ", "202", "555", "0299", "."),
+    j("(gate cmt ", "202", "555", "0299", ")"),
+    j("merged after #", "202", "555", "0299"),
+    j("https://github.com/o/r/pull/5#issuecomment-", "202", "555", "0299"),
+    j("https://api.github.com/repos/o/r/issues/comments/", "202", "555", "0299", " ok"),
 ]
 
 
