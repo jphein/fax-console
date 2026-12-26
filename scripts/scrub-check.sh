@@ -288,10 +288,33 @@ def in_agent_id(m):
             and not (lo > 0 and word(s[lo - 1])) and not (hi < len(s) and word(s[hi])))
 
 
+# What may stand right before a GitHub comment id: the word comment(s) or cmt, then spaces; a comment anchor
+# (#issuecomment-, #discussion_r, #pullrequestreview-); or a comment route (/issues/comments/, /pulls/comments/).
+# Never a bare "#" or any other URL path ("call #N", ?q=N): the fax-console#52 review, r1. Anchored at the id.
+GH_ID_BEFORE = re.compile(r"(?:(?<![A-Za-z])(?:comments?|cmt)[ \t]+|#(?:issuecomment-|discussion_r|pullrequestreview-)|/(?:issues|pulls)/comments/)\Z", re.I)
+
+
+def in_github_comment_id(m):
+    """True if the match is a GitHub comment id: a bare run of 9-12 digits (no separators, no "+1", no parentheses)
+    with no letter, digit or underscore after it, right after "comment"/"comments"/"cmt" and spaces, a GitHub comment
+    anchor (#issuecomment-, #discussion_r, #pullrequestreview-) or a comment route (/issues/comments/, /pulls/comments/). A merged-by note names the stamp, gate and review comments by id, and the phone
+    rule refused it (the claude-config #536 merge, 2026-12-25). A formatted number, a bare run anywhere else, a run
+    glued to a word, a bare "#" and any other URL or anchor stay findings; the private deny-list still catches a real number in any context."""
+    s, a, b = m.string, m.start(), m.end()
+    run = s[a:b]
+    if not (run.isdigit() and 9 <= len(run) <= 12):
+        return False
+    if b < len(s) and (s[b].isalnum() or s[b] == "_"):
+        return False
+    return GH_ID_BEFORE.search(s, max(0, a - 240), a) is not None
+
+
 def allowed(rule, m, kind=""):
     s = m.group(0)
     if rule in ("phone-number", "imsi-imei-shape") and (in_object_id(m) or in_agent_id(m)):
         return True                                    # digits inside a commit or blob id, or an agent id
+    if rule == "phone-number" and in_github_comment_id(m):
+        return True                                    # a GitHub comment id where a note cites one
     if rule == "phone-number":
         raw = re.sub(r"\D", "", s)
         digits = raw if len(raw) == 11 else "1" + raw
