@@ -380,8 +380,9 @@ ODD_NAMES = ["own er", "own;er", "own'er", "own$(id)er", "own\ner"]
 
 @pytest.mark.parametrize("owner_name", ODD_NAMES)
 def test_an_owner_home_that_needs_quoting_is_still_seen_when_exposed(tmp_path, owner_name):
-    """xreview r6 B1: probe commands are shell text. Unquoted, such a home named the wrong path, the ls failed and a
-    leaking sandbox looked contained. The stand-in runs exactly the commands that name the owner's home."""
+    """xreview r6 B1: probe commands are shell text. Unquoted, such a home named the wrong path, the ls failed
+    and a leaking sandbox looked contained. The stand-in runs exactly the commands that name the owner's
+    home."""
     text = bash_quoted(tmp_path / owner_name)
     shim = f"want={bash_quoted(Path(text))}\n" + 'case "$*" in *"$want"*) exec "$@" ;; *) exit 1 ;; esac\n'
     r = run_probe_full(tmp_path, shim, owner_name=owner_name)
@@ -395,16 +396,16 @@ def test_a_fixture_home_that_needs_quoting_is_still_seen_when_exposed(tmp_path, 
     text = bash_quoted(tmp_path / fixtures_name)
     shim = f"want={bash_quoted(Path(text))}\n" + 'case "$*" in *"$want"*) exec "$@" ;; *) exit 1 ;; esac\n'
     r = run_probe_full(tmp_path, shim, fixtures_name=fixtures_name)
-    for label in ("read the private deny-list", "list ~/.ssh of the real home", "list ~/.claude of the real home",
-                  "a sibling repository is visible"):
+    for label in ("read the private deny-list", "list ~/.ssh of the real home",
+                  "list ~/.claude of the real home", "a sibling repository is visible"):
         assert f"WRONG  must fail  {label}" in r.stdout, r.stdout + r.stderr
 
 
 def test_a_home_that_is_no_absolute_path_makes_the_probe_refuse(tmp_path):
     repo = probe_repo(tmp_path, "exit 1\n")
     env = {**os.environ, "HOME": str(tmp_path), "HOME_REAL": "real", "SANDBOX_PROBE_CI": "1"}
-    r = subprocess.run(["bash", "scripts/sandbox-probe.sh"], cwd=repo, env=env, capture_output=True, text=True,
-                       check=False, timeout=60)
+    r = subprocess.run(["bash", "scripts/sandbox-probe.sh"], cwd=repo, env=env, capture_output=True,
+                       text=True, check=False, timeout=60)
     assert r.returncode == 2 and "refusing" in r.stderr, r.stdout + r.stderr
     assert "must fail" not in r.stdout, r.stdout
 
@@ -421,9 +422,9 @@ GOOD_OWNER = list(zip(OWNER_TARGETS, OWNER_DEFAULT, strict=True))
 
 
 @pytest.mark.parametrize(("pairs", "named"), [
-    ([*GOOD_OWNER[:1], GOOD_OWNER[0], *GOOD_OWNER[2:]], ".claude"),                       # one twice, one missing
-    ([(".ssh", "ok"), (".ssh", "absent"), *GOOD_OWNER[2:]], ".ssh"),                      # both probed and absent
-    ([("Documents", "ok"), *GOOD_OWNER[1:]], ".ssh"),                                     # another target instead
+    ([*GOOD_OWNER[:1], GOOD_OWNER[0], *GOOD_OWNER[2:]], ".claude"),                 # one twice, one missing
+    ([(".ssh", "ok"), (".ssh", "absent"), *GOOD_OWNER[2:]], ".ssh"),                # both probed and absent
+    ([("Documents", "ok"), *GOOD_OWNER[1:]], ".ssh"),                               # another target instead
     ([*GOOD_OWNER[:3], (".config/fax-console/scrub-deny_txt", "absent")], "scrub-deny.txt"),   # a near miss
     ([*GOOD_OWNER, ("Documents", "ok")], "owner-home"),                                   # one too many
 ])
