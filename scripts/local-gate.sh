@@ -48,12 +48,12 @@
 # names its version).
 set -u
 PROBE_EXPECT_OK=56   # ci.yml's EXPECT_OK: every probe but the declared Bob-CLI skip and the owner-home block
-OWNER_TARGETS=4      # the owner-home block: .ssh, .claude, Projects/fax, the deny-list
+OWNER_TARGETS=(.ssh .claude Projects/fax .config/fax-console/scrub-deny.txt)   # the owner-home block, each exactly once
 BOB_SKIP='the bob CLI starts'
 probe_verdict() {  # probe_verdict FILE: one `isolation rc=N :: …` line; 0 only for the exact expected result
   # The owner's real home (xreview r5): each of its 4 targets is probed (must fail) or printed absent, never
   # anything else, so the expected count is PROBE_EXPECT_OK plus the targets probed on this host.
-  local f=$1 ok wrong skips nskip why="" oprobed oabsent aother want
+  local f=$1 ok wrong skips nskip why="" oprobed oabsent aother want t n
   [ -s "$f" ] || { echo "isolation rc=1 :: no probe output"; return 1; }
   ok=$(grep -c '^ok ' "$f")
   wrong=$(grep -c '^WRONG' "$f")
@@ -63,8 +63,13 @@ probe_verdict() {  # probe_verdict FILE: one `isolation rc=N :: …` line; 0 onl
   oabsent=$(grep -cE '^absent must fail  owner home: .* \(not on this host\)$' "$f")
   aother=$(grep '^absent' "$f" | grep -cvE '^absent must fail  owner home: .* \(not on this host\)$')
   want=$((PROBE_EXPECT_OK + oprobed))
-  [ $((oprobed + oabsent)) -eq "$OWNER_TARGETS" ] \
-    || why="$why; $((oprobed + oabsent)) owner-home lines, not $OWNER_TARGETS"
+  [ $((oprobed + oabsent)) -eq "${#OWNER_TARGETS[@]}" ] \
+    || why="$why; $((oprobed + oabsent)) owner-home lines, not ${#OWNER_TARGETS[@]}"
+  for t in "${OWNER_TARGETS[@]}"; do   # by name: a repeated or substituted target must not make up the count (xreview r6)
+    n=$(grep -cxF -e "ok     must fail  owner home: $t" -e "WRONG  must fail  owner home: $t" \
+          -e "absent must fail  owner home: $t (not on this host)" "$f")
+    [ "$n" -eq 1 ] || why="$why; $n owner-home lines for $t, not 1"
+  done
   [ "$aother" -eq 0 ] || why="$why; an absent line that is not an owner-home target"
   [ "$wrong" -eq 0 ] || why="$why; a probe came out WRONG"
   [ "$ok" -eq "$want" ] || why="$why; $ok as expected, not $want"

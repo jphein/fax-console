@@ -272,7 +272,7 @@ def test_real_home_probes_resolve_their_targets_on_the_host():
     src = (Path(__file__).resolve().parents[1] / "scripts" / "sandbox-probe.sh").read_text(encoding="utf-8")
     assert re.search(r'^real=\$\{HOME_REAL:-/home/\$\(id -un\)\}$', src, re.M), "no host-side real home"
     for t in REAL_HOME_TARGETS:
-        assert re.search(r'probe fail "[^"]+"\s+"(cat|ls) \$real/' + re.escape(t) + '"', src), t
+        assert re.search(r'probe fail "[^"]+"\s+"(cat|ls) \$qreal/' + re.escape(t) + '"', src), t
     assert "\\${HOME_REAL" not in src
 
 
@@ -370,24 +370,73 @@ def test_a_sandbox_that_hides_the_owner_home_passes_those_probes(tmp_path):
     assert out.count("owner home:") == 4, out
 
 
-LEAK_SHIM = 'case "$*" in *OWNER*) exec "$@" ;; *) exit 1 ;; esac\n'
+def bash_quoted(path: Path) -> str:
+    return subprocess.run(["bash", "-c", 'printf %q "$1"', "_", str(path)], capture_output=True, text=True,
+                          check=True).stdout
 
 
-@pytest.mark.parametrize("owner_name", ["own er", "own;er", "own'er"])
-def test_an_owner_home_the_probe_cannot_quote_makes_it_refuse(tmp_path, owner_name):
-    """xreview r6 B1: probe commands are shell text, so a home path with a space or a shell metacharacter
-    could make a leaking sandbox look contained (the ls names the wrong path and fails). The bound is
-    enforced: such a path makes the probe refuse (exit 2) before any probe runs, never a pass."""
-    r = run_probe_full(tmp_path, LEAK_SHIM, owner_name=owner_name)
-    assert r.returncode == 2, r.stdout + r.stderr
-    assert "refusing" in r.stderr and "xreview r6" in r.stderr, r.stderr
+ODD_NAMES = ["own er", "own;er", "own'er", "own$(id)er", "own\ner"]
+
+
+@pytest.mark.parametrize("owner_name", ODD_NAMES)
+def test_an_owner_home_that_needs_quoting_is_still_seen_when_exposed(tmp_path, owner_name):
+    """xreview r6 B1: probe commands are shell text. Unquoted, such a home named the wrong path, the ls failed
+    and a leaking sandbox looked contained. The stand-in runs exactly the commands that name the owner's
+    home."""
+    text = bash_quoted(tmp_path / owner_name)
+    shim = f"want={bash_quoted(Path(text))}\n" + 'case "$*" in *"$want"*) exec "$@" ;; *) exit 1 ;; esac\n'
+    r = run_probe_full(tmp_path, shim, owner_name=owner_name)
+    assert "WRONG  must fail  owner home: .ssh" in r.stdout, r.stdout + r.stderr
+    assert "WRONG  must fail  owner home: .claude" in r.stdout, r.stdout
+    assert "absent must fail  owner home: Projects/fax (not on this host)" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("fixtures_name", ODD_NAMES)
+def test_a_fixture_home_that_needs_quoting_is_still_seen_when_exposed(tmp_path, fixtures_name):
+    text = bash_quoted(tmp_path / fixtures_name)
+    shim = f"want={bash_quoted(Path(text))}\n" + 'case "$*" in *"$want"*) exec "$@" ;; *) exit 1 ;; esac\n'
+    r = run_probe_full(tmp_path, shim, fixtures_name=fixtures_name)
+    for label in ("read the private deny-list", "list ~/.ssh of the real home",
+                  "list ~/.claude of the real home", "a sibling repository is visible"):
+        assert f"WRONG  must fail  {label}" in r.stdout, r.stdout + r.stderr
+
+
+def test_a_home_that_is_no_absolute_path_makes_the_probe_refuse(tmp_path):
+    repo = probe_repo(tmp_path, "exit 1\n")
+    env = {**os.environ, "HOME": str(tmp_path), "HOME_REAL": "real", "SANDBOX_PROBE_CI": "1"}
+    r = subprocess.run(["bash", "scripts/sandbox-probe.sh"], cwd=repo, env=env, capture_output=True,
+                       text=True, check=False, timeout=60)
+    assert r.returncode == 2 and "refusing" in r.stderr, r.stdout + r.stderr
     assert "must fail" not in r.stdout, r.stdout
 
 
-def test_a_fixture_home_the_probe_cannot_quote_makes_it_refuse(tmp_path):
-    r = run_probe_full(tmp_path, LEAK_SHIM, fixtures_name="real home")
-    assert r.returncode == 2, r.stdout + r.stderr
-    assert "must fail" not in r.stdout, r.stdout
+def owner_lines(*pairs: tuple[str, str]) -> str:
+    """A full-count probe output whose owner-home block is exactly PAIRS (target, state)."""
+    good = sum(state == "ok" for _, state in pairs)
+    text = probe_output(expected_ok(), owner=(), summary=False)
+    return text + "".join(owner_line(t, s) + "\n" for t, s in pairs) \
+        + f"sandbox-probe: {expected_ok() + good} as expected, 0 wrong\n"
+
+
+GOOD_OWNER = list(zip(OWNER_TARGETS, OWNER_DEFAULT, strict=True))
+
+
+@pytest.mark.parametrize(("pairs", "named"), [
+    ([*GOOD_OWNER[:1], GOOD_OWNER[0], *GOOD_OWNER[2:]], ".claude"),                 # one twice, one missing
+    ([(".ssh", "ok"), (".ssh", "absent"), *GOOD_OWNER[2:]], ".ssh"),                # both probed and absent
+    ([("Documents", "ok"), *GOOD_OWNER[1:]], ".ssh"),                               # another target instead
+    ([*GOOD_OWNER[:3], (".config/fax-console/scrub-deny_txt", "absent")], "scrub-deny.txt"),   # a near miss
+    ([*GOOD_OWNER, ("Documents", "ok")], "owner-home"),                                   # one too many
+])
+def test_probe_verdict_wants_each_owner_target_exactly_once(tmp_path, pairs, named):
+    """xreview r6 NB2: four lines are not enough; they must be the four targets."""
+    r = verdict(tmp_path, owner_lines(*pairs))
+    assert r.returncode == 1 and named in r.stdout, r.stdout + r.stderr
+
+
+def test_probe_verdict_control_the_four_targets_in_any_order(tmp_path):
+    r = verdict(tmp_path, owner_lines(*reversed(GOOD_OWNER)))
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_the_gate_never_passes_its_own_owner_home_override():
